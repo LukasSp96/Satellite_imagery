@@ -1,0 +1,27 @@
+# ---------------------------------------------------------------
+# Daten: Archive und entpackte Patches NICHT versionieren
+# (Download: https://bigearth.net/#downloads)
+# ---------------------------------------------------------------
+data/*.tar.zst
+data/*.tar
+
+data/BigEarthNet-S1/*
+!data/BigEarthNet-S1/.gitkeep
+
+data/BigEarthNet-S2/*
+!data/BigEarthNet-S2/.gitkeep
+
+CLAUDE.md
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+# ---------------------------------------------------------------
+# Trainingsergebnisse (Modelle, TensorBoard-Logs)
+# ---------------------------------------------------------------
+*.pth
+*.pt
+*.ckpt
+runs/
