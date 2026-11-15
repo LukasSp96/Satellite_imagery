@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import rasterio
 import matplotlib.pyplot as plt
+import sys
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 S2_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2')
@@ -89,14 +90,24 @@ if __name__ == '__main__':
     clean = pd.read_parquet(os.path.join(META_DIR, 'metadata.parquet'))
     cloudy = pd.read_parquet(os.path.join(META_DIR, 'metadata_for_patches_with_snow_cloud_or_shadow.parquet'))
     df_all = pd.concat([clean, cloudy], ignore_index=True)
+
+    print(df_all.shape)
+    print(df_all.keys())
+
+    ## Filtert die Liste der True-Labels aus der Parquet Datei auf nur die Labels, die auch zur der TILE passen,
+    ## die wir zum testen geladen haben.
     df_tile = df_all[df_all['patch_id'].str.startswith(TILE)]
 
     print(f'Patches in der Kachel: {len(df_tile)}')
     print(df_tile['split'].value_counts(dropna=False).to_string())
 
     # Ein normaler Patch und einer mit Wolken/Schatten
-    show_patch(df_tile[~df_tile['contains_cloud_or_shadow']].iloc[0])
-    show_patch(df_tile[df_tile['contains_cloud_or_shadow']].iloc[0])
+    ## iloc := Integer Location   ## iloc[i] greift auf die position i zu
+    ## df_tile['contains_cloud_or_shadow'] ist eine Boolsche Maske -> nur True Werte werden weiter verarbeitet
+    ## ~ Tilde negiert Boolsche Werte
+    print(df_tile[~df_tile['contains_cloud_or_shadow']].iloc[0])
+    show_patch(df_tile[~df_tile['contains_cloud_or_shadow']].iloc[0])      ## Ohne Wolken
+    show_patch(df_tile[df_tile['contains_cloud_or_shadow']].iloc[0])       ## Mit Wolken
     show_band_sizes(df_tile.iloc[0]['patch_id'])
     show_label_distribution(df_tile, df_all)
 
