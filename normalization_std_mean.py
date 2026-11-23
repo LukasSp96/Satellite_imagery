@@ -1,0 +1,75 @@
+import os
+import json
+import torch
+import numpy as np
+from dataset import BigEarthNetDataset
+from torch.utils.data import DataLoader
+
+
+###########################################################################################
+###     Mittelwert und eine Standardabweichung über alle Pixel aller Train-Patches      ###
+###########################################################################################
+
+if __name__ == "__main__":
+
+    # Only train data - to prevent data leakage
+    dataset = BigEarthNetDataset(split='train', normalize=False)
+
+    dataloader = DataLoader(dataset=dataset, batch_size=64, shuffle=False, num_workers=4)
+
+    band_names = dataset.S2_BANDS + dataset.S1_BANDS            # Reihenfolge wie in __getitem__: erst S2, dann S1
+    n_channels = len(band_names)                                # 12
+
+    # float64: bei ~20 Mio. Pixeln mit Werten bis ~10000 wird float32 beim Aufsummieren ungenau
+    channel_sum = torch.zeros(n_channels, dtype=torch.float64)      # sum of pixel values per channel
+    channel_sq_sum = torch.zeros(n_channels, dtype=torch.float64)   # squared sum of pixel values per channel
+    n_pixels = 0                                                    # total number of pixels per channel
+
+    # ---------------------------------------------------------------
+    # Schritt 2: Summen pro Kanal sammeln
+    # ---------------------------------------------------------------
+    for i, (inputs, _) in enumerate(dataloader):            # Labels werden hier nicht gebraucht -> _
+        inputs = inputs.double()                            # [B, 12, 120, 120] in float64
+
+        # über Batch (0), Höhe (2) und Breite (3) summieren -> bleibt nur die Kanal-Dimension [12] übrig
+        channel_sum += inputs.sum(dim=(0, 2, 3))
+        channel_sq_sum += (inputs ** 2).sum(dim=(0, 2, 3))
+
+        # Pixel pro Kanal in diesem Batch: B * 120 * 120 (letzter Batch kann kleiner sein!)
+        n_pixels += inputs.shape[0] * inputs.shape[2] * inputs.shape[3]
+
+        print(f'Batch {i + 1}/{len(dataloader)}', end='\r')
+    print()
+
+    # ---------------------------------------------------------------
+    # Schritt 3: Mittelwert und Standardabweichung ausrechnen
+    #   Var(X) = E[X²] - E[X]²
+    # ---------------------------------------------------------------
+    mean = channel_sum / n_pixels
+    std = torch.sqrt(channel_sq_sum / n_pixels - mean ** 2)
+
+    print(f'{len(dataset)} Patches, {n_pixels} Pixel pro Kanal\n')
+    print(f'{"Band":5s} {"mean":>10s} {"std":>10s}')
+    for name, m, s in zip(band_names, mean.tolist(), std.tolist()):
+        print(f'{name:5s} {m:10.2f} {s:10.2f}')
+
+    # ---------------------------------------------------------------
+    # Schritt 4: als JSON speichern (pro Bandname, plus Herkunft der Werte)
+    # ---------------------------------------------------------------
+    stats = {
+        'source': {
+            'tiles': list(dataset.TILE),        # aus welchen Kacheln die Werte stammen
+            'split': 'train',
+            'n_patches': len(dataset),
+            'n_pixels_per_channel': n_pixels,
+        },
+        'bands': {
+            name: {'mean': m, 'std': s}
+            for name, m, s in zip(band_names, mean.tolist(), std.tolist())
+        },
+    }
+
+    out_path = dataset.NORM_STATS_PATH
+    with open(out_path, 'w', encoding='utf-8') as f:
+        json.dump(stats, f, indent=2)
+    print(f'\nGespeichert: {out_path}')

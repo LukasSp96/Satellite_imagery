@@ -8,6 +8,7 @@ import pandas as pd
 import rasterio
 import os
 import sys
+import json
 
 class BigEarthNetDataset(Dataset):
 
@@ -44,10 +45,28 @@ class BigEarthNetDataset(Dataset):
     TILE = (
         'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP',
     )
+    NORM_STATS_PATH = os.path.join(DATA_DIR, 'norm_stats.json')
 
-    def __init__(self, split='train', modalities=('s2', 's1')):
+    def __init__(self, split='train', modalities=('s2', 's1'), normalize=True):
         self.modalities = modalities
         self.class_to_idx = {name: i for i, name in enumerate(self.CLASSES)}
+
+        self.band_names = []
+        if 's2' in modalities:
+            self.band_names.extend(self.S2_BANDS)
+        if 's1' in modalities:
+            self.band_names.extend(self.S1_BANDS)
+
+        self.normalize = normalize
+        if normalize:
+            # Normalization File with Std and Mean values
+            normalization_json_path = self.NORM_STATS_PATH
+            with open(normalization_json_path, 'r', encoding='utf-8') as file:
+                norm_json = json.load(file)
+
+            band_stats = norm_json['bands']
+            self.mean = torch.tensor([band_stats[b]['mean'] for b in self.band_names], dtype=torch.float32)
+            self.std = torch.tensor([band_stats[b]['std'] for b in self.band_names], dtype=torch.float32)
 
         # Metadaten laden, filtern, self.df speichern
         clean = pd.read_parquet(os.path.join(self.META_DIR, 'metadata.parquet'))
@@ -62,8 +81,6 @@ class BigEarthNetDataset(Dataset):
             self.data_metadata = df_all[df_all['split']==split].reset_index(drop=True)
 
         # Labels ---> X, Y Labels werden von __getitem__ geladen
-        # self.x = torch.from_numpy(xy[:, 1:])
-        # self.y = torch.from_numpy(self.data_metadata[:, ['labels']])       # nur die Labels Spalte als True Label
         self.n_samples = self.data_metadata.shape[0]
 
     def __getitem__(self, index):
@@ -92,6 +109,8 @@ class BigEarthNetDataset(Dataset):
             channels.append(torch.stack(bands))
 
         x = torch.cat(channels, dim=0)
+        if self.normalize:
+            x = (x - self.mean[:, None, None]) / self.std[:, None, None]
 
         ##### Labels
         y = torch.zeros(len(self.CLASSES), dtype=torch.float32)
@@ -143,7 +162,7 @@ if __name__ == "__main__":
     # Test 3: Multi-Hot-Labels  (Einsen müssen zu den Klassennamen passen)
     # ---------------------------------------------------------------
     print('\n--- Test 3: Labels ---')
-    dataset = BigEarthNetDataset()
+    dataset = BigEarthNetDataset(normalize=False)   # Rohwerte, damit die Wertebereiche unten stimmen
     x, y = dataset[0]
     row = dataset.data_metadata.iloc[0]
     print('Metadaten :', list(row['labels']))
@@ -171,3 +190,41 @@ if __name__ == "__main__":
                 print(f'num_workers={n_workers}: inputs {tuple(inputs.shape)}, labels {tuple(labels.shape)}')
         duration = time.time() - start
         print(f'num_workers={n_workers}: {n_iterations} Batches in {duration:.1f} s')
+
+    # ---------------------------------------------------------------
+    # Test 5: Normalisierung
+    # ---------------------------------------------------------------
+    print('\n--- Test 5: Normalisierung ---')
+
+    # 5a) Bandliste und mean/std passen zu den Modalitäten
+    for mods in [('s2', 's1'), ('s2',), ('s1',)]:
+        ds = BigEarthNetDataset(modalities=mods)
+        print(f'{str(mods):14s} {len(ds.band_names):2d} Bänder, mean {tuple(ds.mean.shape)}, std {tuple(ds.std.shape)}')
+    print('S1 mean:', ds.mean.tolist(), '(erwartet ca. [-10.5, -16.4])')
+
+    # 5b) Ein Patch roh vs. normalisiert
+    x_raw, _ = BigEarthNetDataset(normalize=False)[0]
+    dataset_norm = BigEarthNetDataset(normalize=True)
+    x_norm, _ = dataset_norm[0]
+    print(f'\n{"Band":5s} {"roh":>9s} {"normalisiert":>13s}')
+    for name, r, n in zip(dataset_norm.band_names, x_raw.mean(dim=(1, 2)).tolist(), x_norm.mean(dim=(1, 2)).tolist()):
+        print(f'{name:5s} {r:9.1f} {n:13.2f}')
+
+    # 5c) Rückrechnung: x_norm * std + mean muss wieder die Rohwerte ergeben
+    x_back = x_norm * dataset_norm.std[:, None, None] + dataset_norm.mean[:, None, None]
+    print('Rückrechnung ok:', torch.allclose(x_back, x_raw, atol=1e-2))
+
+    # 5d) Über den ganzen Train-Split: mean ≈ 0 und std ≈ 1 pro Kanal
+    #     (gleiche Summen-Methode wie in normalization_std_mean.py)
+    loader = DataLoader(dataset_norm, batch_size=64, num_workers=4)
+    s = torch.zeros(len(dataset_norm.band_names), dtype=torch.float64)
+    sq = torch.zeros_like(s)
+    n = 0
+    for inputs, _ in loader:
+        inputs = inputs.double()
+        s += inputs.sum(dim=(0, 2, 3))
+        sq += (inputs ** 2).sum(dim=(0, 2, 3))
+        n += inputs.shape[0] * inputs.shape[2] * inputs.shape[3]
+    mean = s / n
+    std = torch.sqrt(sq / n - mean ** 2)
+    print(f'\nTrain-Split normalisiert:  mean {mean.min():+.4f} .. {mean.max():+.4f}   std {std.min():.4f} .. {std.max():.4f}')
