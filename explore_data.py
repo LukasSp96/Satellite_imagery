@@ -93,6 +93,7 @@ if __name__ == '__main__':
 
     print(df_all.shape)
     print(df_all.keys())
+    print(df_all['labels'].explode().unique())
 
     ## Filtert die Liste der True-Labels aus der Parquet Datei auf nur die Labels, die auch zur der TILE passen,
     ## die wir zum testen geladen haben.
