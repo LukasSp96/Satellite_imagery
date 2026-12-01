@@ -38,7 +38,8 @@ Ohne NVIDIA-GPU: in `requirements.txt` die Zeile `--extra-index-url ...` und die
 ├── src/                      Code zum Importieren
 │   ├── paths.py              zentrale Pfade (PROJECT_ROOT, DATA_DIR, OUTPUT_DIR, RUNS_DIR)
 │   ├── dataset.py            BigEarthNetDataset (S1/S2-Kanäle, Multi-Hot-Labels, Normalisierung)
-│   └── early_fusion.py       Modell (ResNet18), Training, run_experiment(config)
+│   ├── early_fusion.py       Modell (ResNet18), Training, run_experiment(config)
+│   └── plotting.py           RunResults: Läufe einlesen, Tabellen, Lernkurven, Vergleiche
 ├── scripts/                  Code zum Starten
 │   ├── explore_data.py       Patches und Label-Verteilung anzeigen
 │   ├── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats.json
@@ -58,6 +59,7 @@ python scripts/compute_norm_stats.py    # Normalisierungswerte neu berechnen (na
 python src/dataset.py                   # Tests des Datasets
 python src/early_fusion.py              # ein Trainingslauf mit DEFAULT_CONFIG
 python scripts/run_experiments.py       # mehrere Trainingsläufe laut GRID
+python src/plotting.py                  # alle Läufe auswerten: Tabelle + Plots in outputs/figures/
 ```
 
 Alternativ als Modul vom Projektordner aus, z. B. `python -m scripts.run_experiments`.
