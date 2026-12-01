@@ -23,3 +23,7 @@ rasterio==1.5.2
 
 # Visualisierung
 matplotlib==3.11.2
+
+# Dieses Projekt selbst (editable): Python findet danach "src" und "scripts" von überall.
+# -e = nur ein Verweis auf den Projektordner, Code-Änderungen wirken sofort ohne Neuinstallation.
+-e .

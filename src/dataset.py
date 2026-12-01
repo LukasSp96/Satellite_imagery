@@ -10,6 +10,8 @@ import os
 import sys
 import json
 
+from src.paths import DATA_DIR
+
 class BigEarthNetDataset(Dataset):
 
     CLASSES = [ #### Die 19 Klassennamen, feste Reihenfolge
@@ -38,7 +40,7 @@ class BigEarthNetDataset(Dataset):
     ### Das reBEN-Paper (S. 3) lässt B01 und B09 weg, weil sie 60 m Auflösung haben und vor allem für Atmosphäre und Wolkenerkennung gedacht sind.
     S1_BANDS = ['VV', 'VH']
 
-    DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+    # DATA_DIR kommt aus src/paths.py
     META_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2-Metadata')
     S1_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S1')
     S2_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2')

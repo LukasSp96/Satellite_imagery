@@ -3,7 +3,7 @@
 # Startet mehrere Trainingsläufe nacheinander. Jeder Lauf landet in outputs/runs/<run_name>/
 # (config.json, history.csv, model.pth) und kann später mit results.py ausgewertet werden.
 #
-# Aufruf:  python run_experiments.py
+# Aufruf vom Projektordner aus:  python -m scripts.run_experiments
 
 import itertools
 import os
@@ -11,7 +11,7 @@ import time
 
 import pandas as pd
 
-from early_fusion import DEFAULT_CONFIG, run_experiment
+from src.early_fusion import DEFAULT_CONFIG, run_experiment
 
 
 #########################################################################

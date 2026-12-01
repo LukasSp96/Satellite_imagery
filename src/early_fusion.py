@@ -3,8 +3,9 @@
 # Netz für die Early Fusion Variante:
 # alle Bänder (S2 + S1) werden als Kanäle gestapelt und gemeinsam in EIN ResNet18 gegeben.
 #
-# Einzelner Lauf:      python early_fusion.py            (nutzt DEFAULT_CONFIG)
-# Mehrere Läufe:       python run_experiments.py         (ruft run_experiment() mit verschiedenen Configs auf)
+# Aufruf vom Projektordner aus:
+#   Einzelner Lauf:    python -m src.early_fusion            (nutzt DEFAULT_CONFIG)
+#   Mehrere Läufe:     python -m scripts.run_experiments     (ruft run_experiment() mit verschiedenen Configs auf)
 
 import torch
 import torch.nn as nn
@@ -13,7 +14,8 @@ from torchvision import models
 from torchmetrics import MetricCollection
 from torchmetrics.classification import MultilabelAveragePrecision, MultilabelF1Score
 
-from dataset import BigEarthNetDataset
+from src.dataset import BigEarthNetDataset
+from src.paths import RUNS_DIR
 
 import time
 import copy
@@ -44,7 +46,6 @@ DEFAULT_CONFIG = {
 NUM_CLASSES = 19
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 NUM_WORKERS = 4
-OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'outputs')   # in .gitignore
 
 
 def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_sizes, num_epochs, selection_metric):
@@ -168,7 +169,7 @@ def run_experiment(config):
     # Eigener Ordner pro Lauf, z. B. outputs/runs/2026-12-01_1530_s2_s1_seed0/
     # (Sekunden im Namen, damit schnelle Läufe hintereinander nicht im selben Ordner landen)
     run_name = f"{datetime.now():%Y-%m-%d_%H%M%S}_{'_'.join(modalities)}_seed{config['seed']}"
-    run_dir = os.path.join(OUTPUT_DIR, 'runs', run_name)
+    run_dir = os.path.join(RUNS_DIR, run_name)
     os.makedirs(run_dir, exist_ok=True)
 
     #########################################################################

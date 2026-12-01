@@ -12,8 +12,12 @@ Voraussetzung: [Anaconda/Miniconda](https://www.anaconda.com/download) und für 
 ```powershell
 conda create -n pytorch python=3.12
 conda activate pytorch
-pip install -r requirements.txt
+pip install -r requirements.txt      # im Projektordner ausführen
 ```
+
+`requirements.txt` installiert über die Zeile `-e .` auch das Projekt selbst (editable, siehe `pyproject.toml`).
+Dadurch findet Python die Ordner `src/` und `scripts/` von überall. Wer die Umgebung schon vor dieser Änderung
+eingerichtet hat, führt einmalig `pip install -e .` im Projektordner aus.
 
 Prüfen, ob PyTorch die GPU erkennt (sollte `True` ausgeben):
 
@@ -27,6 +31,40 @@ Ohne NVIDIA-GPU: in `requirements.txt` die Zeile `--extra-index-url ...` und die
 ### VS Code
 
 `Strg+Shift+P` → **Python: Select Interpreter** → Umgebung `pytorch` auswählen.
+
+## Projektstruktur
+
+```
+├── src/                      Code zum Importieren
+│   ├── paths.py              zentrale Pfade (PROJECT_ROOT, DATA_DIR, OUTPUT_DIR, RUNS_DIR)
+│   ├── dataset.py            BigEarthNetDataset (S1/S2-Kanäle, Multi-Hot-Labels, Normalisierung)
+│   └── early_fusion.py       Modell (ResNet18), Training, run_experiment(config)
+├── scripts/                  Code zum Starten
+│   ├── explore_data.py       Patches und Label-Verteilung anzeigen
+│   ├── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats.json
+│   └── run_experiments.py    mehrere Trainingsläufe (Grid aus Modalitäten, Seeds, ...)
+├── data/                     Metadaten + norm_stats.json im Repo, Bilddaten nicht (siehe unten)
+└── outputs/                  nicht im Repo: Trainingsläufe unter outputs/runs/<run_name>/
+```
+
+## Ausführen
+
+Nach der Einrichtung lassen sich alle Dateien ganz normal starten, z. B. in VS Code mit „Run Python File" (▷)
+oder im Terminal:
+
+```powershell
+python scripts/explore_data.py          # Daten ansehen
+python scripts/compute_norm_stats.py    # Normalisierungswerte neu berechnen (nach Änderung der Kacheln)
+python src/dataset.py                   # Tests des Datasets
+python src/early_fusion.py              # ein Trainingslauf mit DEFAULT_CONFIG
+python scripts/run_experiments.py       # mehrere Trainingsläufe laut GRID
+```
+
+Alternativ als Modul vom Projektordner aus, z. B. `python -m scripts.run_experiments`.
+Bei `ModuleNotFoundError: No module named 'src'` fehlt die Installation: einmal `pip install -e .` im Projektordner.
+
+Jeder Trainingslauf speichert in `outputs/runs/<datum>_<modalitäten>_seed<n>/`:
+`config.json` (alle Einstellungen), `history.csv` (Metriken pro Epoche) und `model.pth` (bestes Modell).
 
 ## Daten
 
