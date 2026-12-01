@@ -143,6 +143,7 @@ class BigEarthNetDataset(Dataset):
 
 
 if __name__ == "__main__":
+    # Tests starten vom Projektordner aus:  python -m src.dataset
     import time
 
     # ---------------------------------------------------------------

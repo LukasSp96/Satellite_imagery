@@ -3,8 +3,8 @@
 # Netz für die Early Fusion Variante:
 # alle Bänder (S2 + S1) werden als Kanäle gestapelt und gemeinsam in EIN ResNet18 gegeben.
 #
-# Aufruf:
-#   Einzelner Lauf:    python src/early_fusion.py    (nutzt DEFAULT_CONFIG)
+# Aufruf vom Projektordner aus:
+#   Einzelner Lauf:    python -m src.early_fusion    (nutzt DEFAULT_CONFIG)
 #   Mehrere Läufe:     python main.py                (ruft run_experiment() mit verschiedenen Configs auf)
 
 import torch

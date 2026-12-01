@@ -3,7 +3,7 @@
 # 1. Trainiert alle Kombinationen aus GRID nacheinander.
 #    Jeder Lauf landet in outputs/runs/<run_name>/ (config.json, history.csv, model.pth).
 # 2. Wertet die neuen Läufe direkt aus: Tabelle + Plots in outputs/figures/.
-#    (Alle bisherigen Läufe zusammen auswerten: python src/plotting.py)
+#    (Alle bisherigen Läufe zusammen auswerten: python -m src.plotting)
 #
 # Aufruf:  python main.py
 

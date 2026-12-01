@@ -9,7 +9,7 @@
 #   results.filter(lr=1e-4).plot_hparam('batch_size')   # Metrik über einem Hyperparameter
 #   results.plot_data_scaling()                         # Metrik über Anzahl Trainingspatches (mehr Kacheln)
 #
-# Aufruf:  python src/plotting.py   -> Tabelle + Standard-Plots, gespeichert in outputs/figures/
+# Aufruf vom Projektordner aus:  python -m src.plotting   -> Tabelle + Standard-Plots, gespeichert in outputs/figures/
 
 import os
 import json

@@ -12,12 +12,8 @@ Voraussetzung: [Anaconda/Miniconda](https://www.anaconda.com/download) und für 
 ```powershell
 conda create -n pytorch python=3.12
 conda activate pytorch
-pip install -r requirements.txt      # im Projektordner ausführen
+pip install -r requirements.txt
 ```
-
-`requirements.txt` installiert über die Zeile `-e .` auch das Projekt selbst (editable, siehe `pyproject.toml`).
-Dadurch findet Python die Ordner `src/` und `scripts/` von überall. Wer die Umgebung schon vor dieser Änderung
-eingerichtet hat, führt einmalig `pip install -e .` im Projektordner aus.
 
 Prüfen, ob PyTorch die GPU erkennt (sollte `True` ausgeben):
 
@@ -50,22 +46,27 @@ Ohne NVIDIA-GPU: in `requirements.txt` die Zeile `--extra-index-url ...` und die
 
 ## Ausführen
 
-Nach der Einrichtung lassen sich alle Dateien ganz normal starten, z. B. in VS Code mit „Run Python File" (▷)
-oder im Terminal:
+Regulärer Start ist `main.py` im Projektordner (normal startbar, auch per „Run Python File" in VS Code):
 
 ```powershell
-python main.py                          # REGULÄRER START: Trainingsläufe laut GRID + Auswertung der neuen Läufe
-
-python scripts/explore_data.py          # Daten ansehen
-python scripts/compute_norm_stats.py    # Normalisierungswerte neu berechnen (nach Änderung der Kacheln)
-python src/dataset.py                   # Tests des Datasets
-python src/early_fusion.py              # ein einzelner Trainingslauf mit DEFAULT_CONFIG
-python src/plotting.py                  # ALLE bisherigen Läufe auswerten: Tabelle + Plots in outputs/figures/
+python main.py                          # Trainingsläufe laut GRID + Auswertung der neuen Läufe
 ```
 
 Welche Läufe `main.py` trainiert, steht oben in der Datei im Dictionary `GRID` (alle Kombinationen werden trainiert).
-Alternativ als Modul vom Projektordner aus, z. B. `python -m scripts.explore_data`.
-Bei `ModuleNotFoundError: No module named 'src'` fehlt die Installation: einmal `pip install -e .` im Projektordner.
+
+Alle anderen Dateien **vom Projektordner aus als Modul** starten (`-m`, Punkt statt `/`, ohne `.py`),
+damit Imports wie `from src.dataset import ...` funktionieren:
+
+```powershell
+python -m scripts.explore_data          # Daten ansehen
+python -m scripts.compute_norm_stats    # Normalisierungswerte neu berechnen (nach Änderung der Kacheln)
+python -m src.dataset                   # Tests des Datasets
+python -m src.early_fusion              # ein einzelner Trainingslauf mit DEFAULT_CONFIG
+python -m src.plotting                  # ALLE bisherigen Läufe auswerten: Tabelle + Plots in outputs/figures/
+```
+
+Startet man diese Dateien direkt (`python src/plotting.py` oder „Run Python File"), kommt
+`ModuleNotFoundError: No module named 'src'`.
 
 Jeder Trainingslauf speichert in `outputs/runs/<datum>_<modalitäten>_seed<n>/`:
 `config.json` (alle Einstellungen), `history.csv` (Metriken pro Epoche) und `model.pth` (bestes Modell).
