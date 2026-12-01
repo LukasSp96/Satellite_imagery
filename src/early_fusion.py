@@ -3,9 +3,9 @@
 # Netz für die Early Fusion Variante:
 # alle Bänder (S2 + S1) werden als Kanäle gestapelt und gemeinsam in EIN ResNet18 gegeben.
 #
-# Aufruf vom Projektordner aus:
-#   Einzelner Lauf:    python -m src.early_fusion            (nutzt DEFAULT_CONFIG)
-#   Mehrere Läufe:     python -m scripts.run_experiments     (ruft run_experiment() mit verschiedenen Configs auf)
+# Aufruf:
+#   Einzelner Lauf:    python src/early_fusion.py    (nutzt DEFAULT_CONFIG)
+#   Mehrere Läufe:     python main.py                (ruft run_experiment() mit verschiedenen Configs auf)
 
 import torch
 import torch.nn as nn
@@ -27,7 +27,7 @@ import pandas as pd
 
 
 # Alles, was sich zwischen Experimenten ändern kann, steht in der Config.
-# run_experiments.py überschreibt nur die Einträge, die sich ändern sollen.
+# main.py überschreibt nur die Einträge, die sich ändern sollen (GRID).
 DEFAULT_CONFIG = {
     'model': 'resnet18',
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines

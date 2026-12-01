@@ -126,6 +126,10 @@ class RunResults:
             mask &= self.history[key] == value
         return RunResults(history=self.history[mask].copy())
 
+    def only_runs(self, run_names):
+        """Nur bestimmte Läufe (Ordnernamen), z. B. die gerade in main.py trainierten."""
+        return RunResults(history=self.history[self.history['run_name'].isin(run_names)].copy())
+
     #########################################################################
     ###   Tabelle                                                         ###
     #########################################################################

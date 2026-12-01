@@ -1,17 +1,20 @@
-# Satellite Imagery
+# Satellite Imagery – zentraler Einstiegspunkt
 #
-# Startet mehrere Trainingsläufe nacheinander. Jeder Lauf landet in outputs/runs/<run_name>/
-# (config.json, history.csv, model.pth) und kann später mit results.py ausgewertet werden.
+# 1. Trainiert alle Kombinationen aus GRID nacheinander.
+#    Jeder Lauf landet in outputs/runs/<run_name>/ (config.json, history.csv, model.pth).
+# 2. Wertet die neuen Läufe direkt aus: Tabelle + Plots in outputs/figures/.
+#    (Alle bisherigen Läufe zusammen auswerten: python src/plotting.py)
 #
-# Aufruf vom Projektordner aus:  python -m scripts.run_experiments
+# Aufruf:  python main.py
 
 import itertools
 import os
 import time
 
-import pandas as pd
+import matplotlib.pyplot as plt
 
 from src.early_fusion import DEFAULT_CONFIG, run_experiment
+from src.plotting import RunResults
 
 
 #########################################################################
@@ -41,24 +44,30 @@ def expand_grid(grid):
 
 if __name__ == "__main__":    # nötig wegen num_workers > 0 unter Windows
 
+    #########################################################################
+    ###   1. Training                                                     ###
+    #########################################################################
+
     experiments = expand_grid(GRID)
     print(f'{len(experiments)} Läufe geplant\n')
 
     start = time.time()
-    summary = []
+    new_runs = []
     for i, overrides in enumerate(experiments, start=1):
         config = {**DEFAULT_CONFIG, **overrides}       # Standardwerte, überschrieben durch die Grid-Werte
         print(f'##### Lauf {i}/{len(experiments)}: {overrides} #####')
-
         run_dir = run_experiment(config)
-
-        # Kurze Zusammenfassung: bester Validation-Wert dieses Laufs
-        history = pd.read_csv(os.path.join(run_dir, 'history.csv'))
-        val = history[history['phase'] == 'validation']
-        best = val.loc[val[config['selection_metric']].idxmax()]
-        summary.append({**overrides, 'best_epoch': int(best['epoch']),
-                        'mAP_micro': best['mAP_micro'], 'mAP_macro': best['mAP_macro'],
-                        'run': os.path.basename(run_dir)})
+        new_runs.append(os.path.basename(run_dir))
 
     print(f'Alle Läufe fertig in {(time.time() - start) / 60:.1f} min\n')
-    print(pd.DataFrame(summary).to_string(index=False))
+
+    #########################################################################
+    ###   2. Auswertung (nur die Läufe von gerade eben)                   ###
+    #########################################################################
+
+    results = RunResults().only_runs(new_runs)
+    print(results.summary_table('mAP_micro').round(4).to_string(), '\n')
+    results.plot_learning_curves('mAP_micro')
+    results.plot_learning_curves('loss')
+    results.plot_comparison('mAP_micro')
+    plt.show()

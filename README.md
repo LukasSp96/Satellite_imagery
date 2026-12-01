@@ -35,15 +35,15 @@ Ohne NVIDIA-GPU: in `requirements.txt` die Zeile `--extra-index-url ...` und die
 ## Projektstruktur
 
 ```
+├── main.py                   Einstiegspunkt: Trainingsläufe laut GRID + direkte Auswertung
 ├── src/                      Code zum Importieren
 │   ├── paths.py              zentrale Pfade (PROJECT_ROOT, DATA_DIR, OUTPUT_DIR, RUNS_DIR)
 │   ├── dataset.py            BigEarthNetDataset (S1/S2-Kanäle, Multi-Hot-Labels, Normalisierung)
 │   ├── early_fusion.py       Modell (ResNet18), Training, run_experiment(config)
 │   └── plotting.py           RunResults: Läufe einlesen, Tabellen, Lernkurven, Vergleiche
-├── scripts/                  Code zum Starten
+├── scripts/                  Hilfsskripte (einmalig bzw. bei Bedarf)
 │   ├── explore_data.py       Patches und Label-Verteilung anzeigen
-│   ├── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats.json
-│   └── run_experiments.py    mehrere Trainingsläufe (Grid aus Modalitäten, Seeds, ...)
+│   └── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats.json
 ├── data/                     Metadaten + norm_stats.json im Repo, Bilddaten nicht (siehe unten)
 └── outputs/                  nicht im Repo: Trainingsläufe unter outputs/runs/<run_name>/
 ```
@@ -54,15 +54,17 @@ Nach der Einrichtung lassen sich alle Dateien ganz normal starten, z. B. in VS C
 oder im Terminal:
 
 ```powershell
+python main.py                          # REGULÄRER START: Trainingsläufe laut GRID + Auswertung der neuen Läufe
+
 python scripts/explore_data.py          # Daten ansehen
 python scripts/compute_norm_stats.py    # Normalisierungswerte neu berechnen (nach Änderung der Kacheln)
 python src/dataset.py                   # Tests des Datasets
-python src/early_fusion.py              # ein Trainingslauf mit DEFAULT_CONFIG
-python scripts/run_experiments.py       # mehrere Trainingsläufe laut GRID
-python src/plotting.py                  # alle Läufe auswerten: Tabelle + Plots in outputs/figures/
+python src/early_fusion.py              # ein einzelner Trainingslauf mit DEFAULT_CONFIG
+python src/plotting.py                  # ALLE bisherigen Läufe auswerten: Tabelle + Plots in outputs/figures/
 ```
 
-Alternativ als Modul vom Projektordner aus, z. B. `python -m scripts.run_experiments`.
+Welche Läufe `main.py` trainiert, steht oben in der Datei im Dictionary `GRID` (alle Kombinationen werden trainiert).
+Alternativ als Modul vom Projektordner aus, z. B. `python -m scripts.explore_data`.
 Bei `ModuleNotFoundError: No module named 'src'` fehlt die Installation: einmal `pip install -e .` im Projektordner.
 
 Jeder Trainingslauf speichert in `outputs/runs/<datum>_<modalitäten>_seed<n>/`:
