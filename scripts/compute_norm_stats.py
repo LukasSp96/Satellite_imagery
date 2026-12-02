@@ -2,12 +2,14 @@ import os
 import json
 import torch
 import numpy as np
-from dataset import BigEarthNetDataset
+from src.dataset import BigEarthNetDataset
 from torch.utils.data import DataLoader
 
 
 ###########################################################################################
 ###     Mittelwert und eine Standardabweichung über alle Pixel aller Train-Patches      ###
+###     -> data/norm_stats.json. Neu ausführen, wenn sich TILE im Dataset ändert.       ###
+###     Aufruf vom Projektordner aus:  python -m scripts.compute_norm_stats             ###
 ###########################################################################################
 
 if __name__ == "__main__":

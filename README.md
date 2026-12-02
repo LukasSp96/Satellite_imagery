@@ -28,6 +28,49 @@ Ohne NVIDIA-GPU: in `requirements.txt` die Zeile `--extra-index-url ...` und die
 
 `Strg+Shift+P` → **Python: Select Interpreter** → Umgebung `pytorch` auswählen.
 
+## Projektstruktur
+
+```
+├── main.py                   Einstiegspunkt: Trainingsläufe laut GRID + direkte Auswertung
+├── src/                      Code zum Importieren
+│   ├── paths.py              zentrale Pfade (PROJECT_ROOT, DATA_DIR, OUTPUT_DIR, RUNS_DIR)
+│   ├── dataset.py            BigEarthNetDataset (S1/S2-Kanäle, Multi-Hot-Labels, Normalisierung)
+│   ├── early_fusion.py       Modell (ResNet18), Training, run_experiment(config)
+│   └── plotting.py           RunResults: Läufe einlesen, Tabellen, Lernkurven, Vergleiche
+├── scripts/                  Hilfsskripte (einmalig bzw. bei Bedarf)
+│   ├── explore_data.py       Patches und Label-Verteilung anzeigen
+│   └── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats.json
+├── data/                     Metadaten + norm_stats.json im Repo, Bilddaten nicht (siehe unten)
+└── outputs/                  nicht im Repo: Trainingsläufe unter outputs/runs/<run_name>/
+```
+
+## Ausführen
+
+Regulärer Start ist `main.py` im Projektordner (normal startbar, auch per „Run Python File" in VS Code):
+
+```powershell
+python main.py                          # Trainingsläufe laut GRID + Auswertung der neuen Läufe
+```
+
+Welche Läufe `main.py` trainiert, steht oben in der Datei im Dictionary `GRID` (alle Kombinationen werden trainiert).
+
+Alle anderen Dateien **vom Projektordner aus als Modul** starten (`-m`, Punkt statt `/`, ohne `.py`),
+damit Imports wie `from src.dataset import ...` funktionieren:
+
+```powershell
+python -m scripts.explore_data          # Daten ansehen
+python -m scripts.compute_norm_stats    # Normalisierungswerte neu berechnen (nach Änderung der Kacheln)
+python -m src.dataset                   # Tests des Datasets
+python -m src.early_fusion              # ein einzelner Trainingslauf mit DEFAULT_CONFIG
+python -m src.plotting                  # ALLE bisherigen Läufe auswerten: Tabelle + Plots in outputs/figures/
+```
+
+Startet man diese Dateien direkt (`python src/plotting.py` oder „Run Python File"), kommt
+`ModuleNotFoundError: No module named 'src'`.
+
+Jeder Trainingslauf speichert in `outputs/runs/<datum>_<modalitäten>_seed<n>/`:
+`config.json` (alle Einstellungen), `history.csv` (Metriken pro Epoche) und `model.pth` (bestes Modell).
+
 ## Daten
 
 Die Bilddaten sind nicht im Repository (zu groß). Im Repo enthalten sind nur die Metadaten und die leere Ordnerstruktur.

@@ -18,6 +18,9 @@ CLAUDE.md
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
+
+# Editor-Einstellungen sind persönlich (Startbefehle stehen im README)
+.vscode/
 # ---------------------------------------------------------------
 # Trainingsergebnisse (Modelle, TensorBoard-Logs)
 # ---------------------------------------------------------------

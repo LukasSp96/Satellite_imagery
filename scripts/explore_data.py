@@ -8,7 +8,9 @@ import rasterio
 import matplotlib.pyplot as plt
 import sys
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+from src.paths import DATA_DIR
+
+# Aufruf vom Projektordner aus:  python -m scripts.explore_data
 S2_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2')
 S1_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S1')
 META_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2-Metadata')
