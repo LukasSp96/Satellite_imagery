@@ -29,3 +29,6 @@ __pycache__/
 *.ckpt
 runs/
 outputs/
+
+# Kaggle-Notebook (Arbeitskopie, wird separat auf Kaggle gepflegt)
+kaggle/
