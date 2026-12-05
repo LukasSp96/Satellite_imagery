@@ -10,7 +10,7 @@ import os
 import sys
 import json
 
-from src.paths import DATA_DIR
+from src.paths import DATA_DIR, NORM_STATS_PATH
 
 class BigEarthNetDataset(Dataset):
 
@@ -40,14 +40,14 @@ class BigEarthNetDataset(Dataset):
     ### Das reBEN-Paper (S. 3) lässt B01 und B09 weg, weil sie 60 m Auflösung haben und vor allem für Atmosphäre und Wolkenerkennung gedacht sind.
     S1_BANDS = ['VV', 'VH']
 
-    # DATA_DIR kommt aus src/paths.py
+    # DATA_DIR und NORM_STATS_PATH kommen aus src/paths.py (lokal oder Kaggle)
     META_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2-Metadata')
     S1_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S1')
     S2_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2')
     TILE = (
         'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP',
     )
-    NORM_STATS_PATH = os.path.join(DATA_DIR, 'norm_stats.json')
+    NORM_STATS_PATH = NORM_STATS_PATH       # liegt im Repo (data/norm_stats.json), nicht bei den Bilddaten
 
     def __init__(self, split='train', modalities=('s2', 's1'), normalize=True):
         self.modalities = modalities
