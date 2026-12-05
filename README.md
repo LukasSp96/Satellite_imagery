@@ -94,7 +94,16 @@ data/
     └── metadata_for_patches_with_snow_cloud_or_shadow.parquet
 ```
 
-Aktuell verwendet: eine Kachel (T33UUP, Österreich, 13.06.2017) mit 3.305 Patches, jeweils S1 und S2.
+Aktuell verwendet (`TILE` in `src/dataset.py`), jeweils S1 und S2, zusammen 15.215 Patches mit allen 19 Klassen:
+
+| Kachel | Land | Aufnahme | Patches | train / validation / test |
+|---|---|---|---:|---|
+| `S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP` | Österreich | 13.06.2017 | 3.305 | 1440 / 841 / 1024 |
+| `S2A_MSIL2A_20171201T112431_N9999_R037_T29SNB` | Portugal | 01.12.2017 | 8.011 | 3847 / 2053 / 2111 |
+| `S2A_MSIL2A_20180529T115401_N9999_R023_T29UNB` | Irland | 29.05.2018 | 3.899 | 1751 / 954 / 1194 |
+
+Nach einer Änderung von `TILE` die Normalisierungswerte neu berechnen und `data/norm_stats.json` committen:
+`python -m scripts.compute_norm_stats` (das Dataset warnt, wenn die Datei nicht zu `TILE` passt).
 
 ### Optional: Archive selbst herunterladen und entpacken
 
@@ -106,11 +115,18 @@ Get-FileHash data\BigEarthNet-S2.tar.zst -Algorithm MD5   # 2245ed2d1a93f6ce637d
 Get-FileHash data\BigEarthNet-S1.tar.zst -Algorithm MD5   # a55eaa2cdf6a917e296bd6601ec1e348
 ```
 
-Eine einzelne S2-Kachel entpacken (Windows-`tar` kann `.zst`):
+S2-Kacheln entpacken (Windows-`tar` kann `.zst`; mehrere Kacheln in einem Durchlauf, ca. 3 min):
 
 ```powershell
 cd data
-tar -xf BigEarthNet-S2.tar.zst "BigEarthNet-S2/S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP/*"
+tar -xf BigEarthNet-S2.tar.zst "BigEarthNet-S2/S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP" "BigEarthNet-S2/S2A_MSIL2A_20171201T112431_N9999_R037_T29SNB" "BigEarthNet-S2/S2A_MSIL2A_20180529T115401_N9999_R023_T29UNB"
 ```
 
-Die zugehörigen S1-Patches stehen in der Spalte `s1_name` von `metadata.parquet`.
+S1: Die zugehörigen Patches stehen in der Spalte `s1_name` der Metadaten. Liste erzeugen und nur diese entpacken
+(ca. 10 min):
+
+```powershell
+python -c "import pandas as pd; from src.dataset import BigEarthNetDataset as D; m='data/BigEarthNet-S2-Metadata/'; d=pd.concat([pd.read_parquet(m+f) for f in ['metadata.parquet','metadata_for_patches_with_snow_cloud_or_shadow.parquet']]); s=d[d.patch_id.str.startswith(D.TILE)].s1_name; open('s1_list.txt','w',newline='\n').write('\n'.join('BigEarthNet-S1/'+n.rsplit('_',3)[0]+'/'+n for n in s)+'\n')"
+cd data
+tar -xf BigEarthNet-S1.tar.zst -T ..\s1_list.txt
+```
