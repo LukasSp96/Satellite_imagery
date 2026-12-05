@@ -101,6 +101,8 @@ class RunResults:
             if not os.path.isdir(exp_dir):
                 raise FileNotFoundError(f'Experiment-Ordner fehlt: {exp_dir}  (vorhanden: {list_experiments()})')
             for run_name in sorted(os.listdir(exp_dir)):
+                if not os.path.isdir(os.path.join(exp_dir, run_name)):
+                    continue                        # z. B. log_<zeitstempel>.txt von main.py
                 config_path = os.path.join(exp_dir, run_name, 'config.json')
                 history_path = os.path.join(exp_dir, run_name, 'history.csv')
                 if not os.path.exists(history_path):
