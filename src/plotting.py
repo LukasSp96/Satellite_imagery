@@ -1,17 +1,22 @@
 # Satellite Imagery
 #
-# Auswertung aller Trainingsläufe aus outputs/runs/<run_name>/ (config.json + history.csv).
+# Auswertung von Trainingsläufen aus outputs/runs/<experiment>/<run_name>/ (config.json + history.csv).
+# Plots landen in outputs/figures/<experiment>/ (bei mehreren Experimenten: <exp1>+<exp2>/).
 #
-#   results = RunResults()                              # alle Läufe einlesen
+#   results = RunResults('EF_T3_E15')                   # ein Experiment einlesen
+#   results = RunResults(['EF_T3_E15', 'EF_T3_E15_aug'])  # mehrere vergleichen (Gruppen = Experiment + Modalität)
 #   results.summary_table()                             # Mittelwert ± Std je Modalität
 #   results.plot_learning_curves('mAP_micro')           # Metrik über Epochen
 #   results.plot_comparison('mAP_micro')                # bester Val-Wert je Gruppe, mit Einzel-Seeds
 #   results.filter(lr=1e-4).plot_hparam('batch_size')   # Metrik über einem Hyperparameter
 #   results.plot_data_scaling()                         # Metrik über Anzahl Trainingspatches (mehr Kacheln)
 #
-# Aufruf vom Projektordner aus:  python -m src.plotting   -> Tabelle + Standard-Plots, gespeichert in outputs/figures/
+# Aufruf vom Projektordner aus:
+#   python -m src.plotting                         -> jedes Experiment einzeln auswerten (Tabelle + Standard-Plots)
+#   python -m src.plotting EF_T3_E15 EF_T3_E15_aug -> diese Experimente gemeinsam in einer Auswertung
 
 import os
+import sys
 import json
 
 import pandas as pd
@@ -77,37 +82,51 @@ class RunResults:
         self.runs    : eine Zeile pro Lauf, Werte der besten Validation-Epoche        -> Vergleiche
     """
 
-    def __init__(self, runs_dir=RUNS_DIR, history=None):
+    def __init__(self, experiments, history=None, figures_dir=None):
+        """experiments: Name eines Experiment-Ordners in outputs/runs/ oder Liste von Namen."""
+        if isinstance(experiments, str):
+            experiments = [experiments]
+        self.experiments = list(experiments)
         if history is None:
-            history = self._load(runs_dir)
+            history = self._load(self.experiments)
         self.history = history
         self.runs = self._best_epochs(history)
+        self.figures_dir = figures_dir or os.path.join(FIGURES_DIR, '+'.join(self.experiments))
 
     @staticmethod
-    def _load(runs_dir):
+    def _load(experiments):
         frames = []
-        for run_name in sorted(os.listdir(runs_dir)):
-            config_path = os.path.join(runs_dir, run_name, 'config.json')
-            history_path = os.path.join(runs_dir, run_name, 'history.csv')
-            if not os.path.exists(history_path):
-                # z. B. abgebrochener Lauf: config.json da, history.csv fehlt
-                print(f'Übersprungen (keine history.csv): {run_name}')
-                continue
+        for experiment in experiments:
+            exp_dir = os.path.join(RUNS_DIR, experiment)
+            if not os.path.isdir(exp_dir):
+                raise FileNotFoundError(f'Experiment-Ordner fehlt: {exp_dir}  (vorhanden: {list_experiments()})')
+            for run_name in sorted(os.listdir(exp_dir)):
+                config_path = os.path.join(exp_dir, run_name, 'config.json')
+                history_path = os.path.join(exp_dir, run_name, 'history.csv')
+                if not os.path.exists(history_path):
+                    # z. B. abgebrochener Lauf: config.json da, history.csv fehlt
+                    print(f'Übersprungen (keine history.csv): {experiment}/{run_name}')
+                    continue
 
-            with open(config_path, encoding='utf-8') as f:
-                config = json.load(f)
-            df = pd.read_csv(history_path)
+                with open(config_path, encoding='utf-8') as f:
+                    config = json.load(f)
+                df = pd.read_csv(history_path)
 
-            # Config-Werte als zusätzliche Spalten an jede Zeile hängen (Long-Format)
-            # Listen werden zu Text, damit man danach gruppieren kann
-            for key, value in config.items():
-                df[key] = ','.join(map(str, value)) if isinstance(value, list) else value
-            df['group'] = modality_label(config['modalities'])
-            frames.append(df)
+                # Config-Werte als zusätzliche Spalten an jede Zeile hängen (Long-Format)
+                # Listen werden zu Text, damit man danach gruppieren kann
+                for key, value in config.items():
+                    df[key] = ','.join(map(str, value)) if isinstance(value, list) else value
+                df['experiment'] = experiment       # maßgeblich ist der Ordner (ältere Läufe haben den Eintrag nicht)
+                df['group'] = modality_label(config['modalities'])
+                frames.append(df)
 
         if not frames:
-            raise FileNotFoundError(f'Keine Läufe mit history.csv in {runs_dir}')
-        return pd.concat(frames, ignore_index=True)
+            raise FileNotFoundError(f'Keine Läufe mit history.csv in {experiments}')
+        history = pd.concat(frames, ignore_index=True)
+        # Mehrere Experimente: Gruppe = Experiment + Modalität, damit nichts unbemerkt gemischt wird
+        if len(experiments) > 1:
+            history['group'] = history['experiment'] + ' · ' + history['group']
+        return history
 
     @staticmethod
     def _best_epochs(history):
@@ -124,11 +143,15 @@ class RunResults:
         mask = pd.Series(True, index=self.history.index)
         for key, value in conditions.items():
             mask &= self.history[key] == value
-        return RunResults(history=self.history[mask].copy())
+        return self._subset(mask)
 
     def only_runs(self, run_names):
         """Nur bestimmte Läufe (Ordnernamen), z. B. die gerade in main.py trainierten."""
-        return RunResults(history=self.history[self.history['run_name'].isin(run_names)].copy())
+        return self._subset(self.history['run_name'].isin(run_names))
+
+    def _subset(self, mask):
+        """Teilmenge mit denselben Experimenten und demselben Figures-Ordner."""
+        return RunResults(self.experiments, history=self.history[mask].copy(), figures_dir=self.figures_dir)
 
     #########################################################################
     ###   Tabelle                                                         ###
@@ -232,24 +255,37 @@ class RunResults:
         """Metrik über der Anzahl Trainingspatches -> Effekt weiterer Kacheln."""
         return self.plot_hparam('n_train', metric, group_by, log_x=False, save=save)
 
-    @staticmethod
-    def _finish(fig, name, save):
+    def _finish(self, fig, name, save):
         fig.tight_layout()
         if save:
-            os.makedirs(FIGURES_DIR, exist_ok=True)
-            path = os.path.join(FIGURES_DIR, f'{name}.png')
+            os.makedirs(self.figures_dir, exist_ok=True)
+            path = os.path.join(self.figures_dir, f'{name}.png')
             fig.savefig(path)
             print(f'Gespeichert: {path}')
         return fig
 
 
-if __name__ == '__main__':
-    results = RunResults()
-    print(f"{results.history['run_name'].nunique()} Läufe eingelesen\n")
+def list_experiments():
+    """Alle Experiment-Ordner in outputs/runs/."""
+    if not os.path.isdir(RUNS_DIR):
+        return []
+    return sorted(d for d in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, d)))
+
+
+def report(results):
+    """Standard-Auswertung: Tabellen + Lernkurven + Vergleich."""
+    print(f"=== {' + '.join(results.experiments)}: {results.history['run_name'].nunique()} Läufe ===\n")
     print(results.summary_table('mAP_micro').round(4).to_string(), '\n')
     print(results.summary_table('mAP_macro').round(4).to_string(), '\n')
-
     results.plot_learning_curves('mAP_micro')
     results.plot_learning_curves('loss')
     results.plot_comparison('mAP_micro')
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        report(RunResults(sys.argv[1:]))            # angegebene Experimente gemeinsam
+    else:
+        for experiment in list_experiments():       # jedes Experiment einzeln
+            report(RunResults(experiment))
     plt.show()

@@ -41,7 +41,7 @@ Ohne NVIDIA-GPU: in `requirements.txt` die Zeile `--extra-index-url ...` und die
 │   ├── explore_data.py       Patches und Label-Verteilung anzeigen
 │   └── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats.json
 ├── data/                     Metadaten + norm_stats.json im Repo, Bilddaten nicht (siehe unten)
-└── outputs/                  nicht im Repo: Trainingsläufe unter outputs/runs/<run_name>/
+└── outputs/                  nicht im Repo: Läufe unter outputs/runs/<experiment>/<lauf>/, Plots unter outputs/figures/<experiment>/
 ```
 
 ## Ausführen
@@ -62,13 +62,19 @@ python -m scripts.explore_data          # Daten ansehen
 python -m scripts.compute_norm_stats    # Normalisierungswerte neu berechnen (nach Änderung der Kacheln)
 python -m src.dataset                   # Tests des Datasets
 python -m src.early_fusion              # ein einzelner Trainingslauf mit DEFAULT_CONFIG
-python -m src.plotting                  # ALLE bisherigen Läufe auswerten: Tabelle + Plots in outputs/figures/
+python -m src.plotting                  # jedes Experiment einzeln auswerten: Tabelle + Plots in outputs/figures/<experiment>/
+python -m src.plotting EF_T3_E15 EF_T3_E15_aug   # mehrere Experimente gemeinsam vergleichen
 ```
 
 Startet man diese Dateien direkt (`python src/plotting.py` oder „Run Python File"), kommt
 `ModuleNotFoundError: No module named 'src'`.
 
-Jeder Trainingslauf speichert in `outputs/runs/<datum>_<modalitäten>_seed<n>/`:
+Läufe sind nach **Experimenten** geordnet (`EXPERIMENT` in `main.py`). Der Experimentname enthält, was gleich bleibt:
+`EF`/`LF` (Early/Late Fusion), `T<n>` (Anzahl Kacheln), `E<n>` (Epochen), optional `aug` (Augmentation),
+`cld<p>` (Wolken-Training bis p %), `md<p>` (Modality Dropout p %); `lr`/`bs` nur, wenn sie vom Standard abweichen.
+Der Laufname enthält, was variiert: Modalitäten, variierte Hyperparameter, Seed und Zeitstempel.
+
+Jeder Trainingslauf speichert in `outputs/runs/<experiment>/<modalitäten>_seed<n>_<zeitstempel>/`, z. B. `outputs/runs/EF_T3_E15/s2_s1_seed0_20261205-153012/`:
 `config.json` (alle Einstellungen), `history.csv` (Metriken pro Epoche) und `model.pth` (bestes Modell).
 
 ## Daten

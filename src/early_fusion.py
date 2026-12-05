@@ -21,6 +21,7 @@ import time
 import copy
 import os
 import json
+import warnings
 from datetime import datetime
 
 import pandas as pd
@@ -29,6 +30,10 @@ import pandas as pd
 # Alles, was sich zwischen Experimenten ändern kann, steht in der Config.
 # main.py überschreibt nur die Einträge, die sich ändern sollen (GRID).
 DEFAULT_CONFIG = {
+    # Experiment = Gruppe von Läufen, die zusammen verglichen werden -> Ordner outputs/runs/<experiment>/
+    # Name aus dem, was im Experiment GLEICH bleibt: EF/LF (Fusion), T<n> (Kacheln), E<n> (Epochen),
+    # optional aug, cld<p>, md<p>; lr/bs nur, wenn vom Standard abweichend. Beispiel: 'EF_T3_E15_aug'
+    'experiment': 'EF_T3_E4',
     'model': 'resnet18',
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines
     'lr': 0.0001,
@@ -157,19 +162,40 @@ def build_model(in_channels):
     return model
 
 
-def run_experiment(config):
-    """Ein kompletter Lauf: Daten laden, Modell bauen, trainieren, alles in outputs/runs/<run_name>/ speichern.
-    config: Dictionary wie DEFAULT_CONFIG. Gibt den Run-Ordner zurück.
+def check_experiment_name(config):
+    """Warnt, wenn T<n> / E<n> im Experimentnamen nicht zu TILE bzw. epochs passen."""
+    parts = config['experiment'].split('_')
+    expected = {'T': len(BigEarthNetDataset.TILE), 'E': config['epochs']}
+    for prefix, value in expected.items():
+        for p in parts:
+            if p[:1] == prefix and p[1:].isdigit() and int(p[1:]) != value:
+                warnings.warn(f"Experiment '{config['experiment']}': {p} passt nicht zu {prefix}{value}")
+
+
+def make_run_name(config, name_params=()):
+    """z. B. 's2_s1_lr0.001_seed0_20261205-153012'
+    name_params: Hyperparameter, die im Experiment variieren (außer modalities/seed) -> kommen in den Namen.
+    Zeitstempel am Ende, damit eine Wiederholung nichts überschreibt."""
+    parts = ['_'.join(config['modalities'])]
+    parts += [f'{k}{config[k]:g}' if isinstance(config[k], float) else f'{k}{config[k]}' for k in name_params]
+    parts += [f"seed{config['seed']}", f'{datetime.now():%Y%m%d-%H%M%S}']
+    return '_'.join(parts)
+
+
+def run_experiment(config, name_params=()):
+    """Ein kompletter Lauf: Daten laden, Modell bauen, trainieren,
+    alles in outputs/runs/<experiment>/<run_name>/ speichern.
+    config: Dictionary wie DEFAULT_CONFIG. name_params: siehe make_run_name. Gibt den Run-Ordner zurück.
     """
     modalities = tuple(config['modalities'])
+    check_experiment_name(config)
 
     # Seed VOR Modell und DataLoadern setzen: beeinflusst Gewichtsinitialisierung und Shuffle-Reihenfolge
     torch.manual_seed(config['seed'])
 
-    # Eigener Ordner pro Lauf, z. B. outputs/runs/2026-12-01_1530_s2_s1_seed0/
-    # (Sekunden im Namen, damit schnelle Läufe hintereinander nicht im selben Ordner landen)
-    run_name = f"{datetime.now():%Y-%m-%d_%H%M%S}_{'_'.join(modalities)}_seed{config['seed']}"
-    run_dir = os.path.join(RUNS_DIR, run_name)
+    # Eigener Ordner pro Lauf innerhalb des Experiments, z. B. outputs/runs/EF_T3_E15/s2_s1_seed0_20261205-153012/
+    run_name = make_run_name(config, name_params)
+    run_dir = os.path.join(RUNS_DIR, config['experiment'], run_name)
     os.makedirs(run_dir, exist_ok=True)
 
     #########################################################################
