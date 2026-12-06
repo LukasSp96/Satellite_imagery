@@ -9,8 +9,9 @@ import rasterio
 import os
 import sys
 import json
+import warnings
 
-from src.paths import DATA_DIR
+from src.paths import DATA_DIR, NORM_STATS_PATH
 
 class BigEarthNetDataset(Dataset):
 
@@ -40,14 +41,17 @@ class BigEarthNetDataset(Dataset):
     ### Das reBEN-Paper (S. 3) lässt B01 und B09 weg, weil sie 60 m Auflösung haben und vor allem für Atmosphäre und Wolkenerkennung gedacht sind.
     S1_BANDS = ['VV', 'VH']
 
-    # DATA_DIR kommt aus src/paths.py
+    # DATA_DIR und NORM_STATS_PATH kommen aus src/paths.py (lokal oder Kaggle)
     META_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2-Metadata')
     S1_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S1')
     S2_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2')
+    # Verwendete Kacheln (je ein Aufnahmedatum pro Ort). Nach Änderung: python -m scripts.compute_norm_stats
     TILE = (
-        'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP',
+        'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP',     # Österreich,  3.305 Patches
+        'S2A_MSIL2A_20171201T112431_N9999_R037_T29SNB',     # Portugal,    8.011 Patches (Meer, Küste, Strand, Dauerkulturen, Agroforst)
+        'S2A_MSIL2A_20180529T115401_N9999_R023_T29UNB',     # Irland,      3.899 Patches
     )
-    NORM_STATS_PATH = os.path.join(DATA_DIR, 'norm_stats.json')
+    NORM_STATS_PATH = NORM_STATS_PATH       # liegt im Repo (data/norm_stats.json), nicht bei den Bilddaten
 
     def __init__(self, split='train', modalities=('s2', 's1'), normalize=True):
         self.modalities = modalities
@@ -65,6 +69,13 @@ class BigEarthNetDataset(Dataset):
             normalization_json_path = self.NORM_STATS_PATH
             with open(normalization_json_path, 'r', encoding='utf-8') as file:
                 norm_json = json.load(file)
+
+            # Passen die Normalisierungswerte zu den verwendeten Kacheln? Sonst: compute_norm_stats neu laufen lassen
+            stats_tiles = set(norm_json['source']['tiles'])
+            if stats_tiles != set(self.TILE):
+                warnings.warn(f'norm_stats.json wurde mit anderen Kacheln berechnet als TILE '
+                              f'({len(stats_tiles)} statt {len(self.TILE)}). '
+                              f'Neu berechnen: python -m scripts.compute_norm_stats')
 
             band_stats = norm_json['bands']
             self.mean = torch.tensor([band_stats[b]['mean'] for b in self.band_names], dtype=torch.float32)
@@ -147,7 +158,7 @@ if __name__ == "__main__":
     import time
 
     # ---------------------------------------------------------------
-    # Test 1: Anzahl Patches pro Split  (erwartet für T33UUP: 1440 / 841 / 1024)
+    # Test 1: Anzahl Patches pro Split  (erwartet für die 3 Kacheln: 7038 / 3848 / 4329; nur T33UUP: 1440 / 841 / 1024)
     # ---------------------------------------------------------------
     print('--- Test 1: Splits ---')
     for split in ['train', 'validation', 'test']:
@@ -203,7 +214,7 @@ if __name__ == "__main__":
     for mods in [('s2', 's1'), ('s2',), ('s1',)]:
         ds = BigEarthNetDataset(modalities=mods)
         print(f'{str(mods):14s} {len(ds.band_names):2d} Bänder, mean {tuple(ds.mean.shape)}, std {tuple(ds.std.shape)}')
-    print('S1 mean:', ds.mean.tolist(), '(erwartet ca. [-10.5, -16.4])')
+    print('S1 mean:', ds.mean.tolist(), '(muss den VV/VH-Werten in data/norm_stats.json entsprechen)')
 
     # 5b) Ein Patch roh vs. normalisiert
     x_raw, _ = BigEarthNetDataset(normalize=False)[0]

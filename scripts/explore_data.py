@@ -1,5 +1,5 @@
 # Satellite Imagery
-# Daten ansehen: ein Patch (S2 + S1) und die Label-Verteilung der entpackten Kachel
+# Daten ansehen: ein Patch (S2 + S1) und die Label-Verteilung der entpackten Kacheln
 
 import os
 import numpy as np
@@ -9,13 +9,23 @@ import matplotlib.pyplot as plt
 import sys
 
 from src.paths import DATA_DIR
+from src.dataset import BigEarthNetDataset
 
 # Aufruf vom Projektordner aus:  python -m scripts.explore_data
 S2_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2')
 S1_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S1')
 META_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2-Metadata')
 
-TILE = 'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP'
+TILE = BigEarthNetDataset.TILE      # dieselben Kacheln wie im Dataset (Tupel)
+
+
+def load_metadata():
+    """Beide Parquet-Dateien zusammen (df_all) und nur die Patches der verwendeten Kacheln (df_tiles)."""
+    clean = pd.read_parquet(os.path.join(META_DIR, 'metadata.parquet'))
+    cloudy = pd.read_parquet(os.path.join(META_DIR, 'metadata_for_patches_with_snow_cloud_or_shadow.parquet'))
+    df_all = pd.concat([clean, cloudy], ignore_index=True)
+    df_tiles = df_all[df_all['patch_id'].str.startswith(TILE)].reset_index(drop=True)
+    return df_all, df_tiles
 
 
 def patch_folder(name):
@@ -83,26 +93,22 @@ def show_label_distribution(df_tile, df_all):
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.barh(counts_tile.index[::-1], counts_tile.values[::-1])
     ax.set_xlabel('Anzahl Patches mit diesem Label')
-    ax.set_title(f'Label-Verteilung in Kachel T33UUP ({len(df_tile)} Patches)')
+    n_tiles = df_tile['patch_id'].str.rsplit('_', n=2).str[0].nunique()
+    ax.set_title(f'Label-Verteilung in {n_tiles} Kachel(n) ({len(df_tile)} Patches)')
     ax.tick_params(axis='y', labelsize=8)
     fig.tight_layout()
 
 
 if __name__ == '__main__':
-    clean = pd.read_parquet(os.path.join(META_DIR, 'metadata.parquet'))
-    cloudy = pd.read_parquet(os.path.join(META_DIR, 'metadata_for_patches_with_snow_cloud_or_shadow.parquet'))
-    df_all = pd.concat([clean, cloudy], ignore_index=True)
+    ## df_tile: nur die Patches der Kacheln aus TILE (die wir entpackt haben)
+    df_all, df_tile = load_metadata()
 
     print(df_all.shape)
     print(df_all.keys())
     print(df_all['labels'].explode().unique())
 
-    ## Filtert die Liste der True-Labels aus der Parquet Datei auf nur die Labels, die auch zur der TILE passen,
-    ## die wir zum testen geladen haben.
-    df_tile = df_all[df_all['patch_id'].str.startswith(TILE)]
-
-    print(f'Patches in der Kachel: {len(df_tile)}')
-    print(df_tile['split'].value_counts(dropna=False).to_string())
+    print(f'Patches in den Kacheln: {len(df_tile)}')
+    print(df_tile.groupby('country')['split'].value_counts().unstack().to_string())
 
     # Ein normaler Patch und einer mit Wolken/Schatten
     ## iloc := Integer Location   ## iloc[i] greift auf die position i zu
