@@ -16,15 +16,17 @@ KAGGLE_INPUT = Path('/kaggle/input')
 ON_KAGGLE = KAGGLE_INPUT.exists()
 
 
-def find_kaggle_data_dir():
+def find_kaggle_data_dir(max_depth=5):
     """Sucht im angehängten Kaggle-Datensatz den Ordner, der BigEarthNet-S2-Metadata enthält.
-    rglob sucht beliebig tief, weil Kaggle Datensätze je nach Version unterschiedlich verschachtelt einhängt
-    (z. B. /kaggle/input/datasets/<nutzer>/<datensatz>/...)."""
-    hits = sorted(KAGGLE_INPUT.rglob('BigEarthNet-S2-Metadata'))
-    if not hits:
-        raise FileNotFoundError('Kein Datensatz mit "BigEarthNet-S2-Metadata" unter /kaggle/input gefunden. '
-                                'Datensatz über "Add Input" angehängt?')
-    return str(hits[0].parent)
+    Kaggle hängt Datensätze je nach Version unterschiedlich tief ein (z. B. /kaggle/input/datasets/<nutzer>/<datensatz>/).
+    Deshalb Ebene für Ebene suchen und beim ersten Treffer aufhören. NICHT rglob: das würde alle ~30.000
+    Patch-Ordner durchlaufen und dauert auf dem Netzlaufwerk von Kaggle viele Minuten."""
+    for depth in range(1, max_depth + 1):
+        hits = sorted(KAGGLE_INPUT.glob('*/' * (depth - 1) + 'BigEarthNet-S2-Metadata'))
+        if hits:
+            return str(hits[0].parent)
+    raise FileNotFoundError('Kein Datensatz mit "BigEarthNet-S2-Metadata" unter /kaggle/input gefunden '
+                            f'(bis Tiefe {max_depth}). Datensatz über "Add Input" angehängt?')
 
 
 if ON_KAGGLE:
