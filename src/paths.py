@@ -7,6 +7,7 @@
 #          Ausgaben in /kaggle/working/outputs/ (wird bei "Save Version" mitgespeichert)
 
 import os
+import warnings
 from pathlib import Path
 
 # src/paths.py -> eine Ebene hoch = Projektordner (auf Kaggle: der geklonte Repo-Ordner)
@@ -23,6 +24,11 @@ def find_kaggle_data_dir(max_depth=5):
     Patch-Ordner durchlaufen und dauert auf dem Netzlaufwerk von Kaggle viele Minuten."""
     for depth in range(1, max_depth + 1):
         hits = sorted(KAGGLE_INPUT.glob('*/' * (depth - 1) + 'BigEarthNet-S2-Metadata'))
+        if len(hits) > 1:
+            # Mehrere Datensätze angehängt: gewählt wird der alphabetisch erste -> evtl. nicht der gewünschte
+            found = '\n'.join(f'  {h.parent}' for h in hits)
+            warnings.warn(f'Mehrere BigEarthNet-Datensätze gefunden:\n{found}\nVerwendet wird: {hits[0].parent}\n'
+                          'Am besten nur den Datensatz mit den meisten Kacheln als Input anhängen.')
         if hits:
             return str(hits[0].parent)
     raise FileNotFoundError('Kein Datensatz mit "BigEarthNet-S2-Metadata" unter /kaggle/input gefunden '
