@@ -15,7 +15,7 @@ from torchmetrics import MetricCollection
 from torchmetrics.classification import MultilabelAveragePrecision, MultilabelF1Score
 
 from src.dataset import BigEarthNetDataset
-from src.paths import RUNS_DIR
+from src.paths import RUNS_DIR, tile_code
 from src.models import build_model
 
 import time
@@ -39,7 +39,9 @@ DEFAULT_CONFIG = {
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines
     'fusion': 'early',              # 'early' | 'concat' | 'gated'
     'init_conv1': True,             # ImageNet-Filter für RGB in conv1 übernehmen
-    # Daten: 'clean' = ohne Patches mit Wolken/Schnee (Empfehlung BigEarthNet), 'cloudy', 'all'
+    # Daten: Kacheln als volle Namen oder Kurzform, z. B. ('T33UUP',) oder ('T33UUP', 'T29SNB', 'T29UNB') -> Name T<n>
+    'tiles': BigEarthNetDataset.TILE,
+    # 'clean' = ohne Patches mit Wolken/Schnee (Empfehlung BigEarthNet), 'cloudy', 'all'
     'subset': 'clean',
     # Robustheits-Training (src/clouds.py) - wirkt NUR auf den Train-Split, Validation bleibt unverändert:
     'cloud_aug_max': 0.0,           # zufällige synthetische Wolken bis zu diesem Anteil (0..1), 0 = aus  -> Name cld<p>
@@ -175,7 +177,7 @@ def check_experiment_name(config):
     oder Wolken-Training / Modality Dropout aktiv sind, ohne im Namen zu stehen."""
     parts = config['experiment'].split('_')
     expected = {
-        'T': len(BigEarthNetDataset.TILE),
+        'T': 1 if isinstance(config['tiles'], str) else len(set(config['tiles'])),   # Anzahl Kacheln
         'E': config['epochs'],
         'cld': round(config['cloud_aug_max'] * 100),       # cld100 = Wolken bis 100 %
         'md': round(config['modality_dropout'] * 100),     # md30 = 30 % Modality Dropout
@@ -194,9 +196,19 @@ def make_run_name(config, name_params=()):
     name_params: Hyperparameter, die im Experiment variieren (außer modalities/seed) -> kommen in den Namen.
     Zeitstempel am Ende, damit eine Wiederholung nichts überschreibt."""
     parts = ['_'.join(config['modalities'])]
-    parts += [f'{k}{config[k]:g}' if isinstance(config[k], float) else f'{k}{config[k]}' for k in name_params]
+    parts += [format_param(k, config[k]) for k in name_params]
     parts += [f"seed{config['seed']}", f'{datetime.now():%Y%m%d-%H%M%S}']
     return '_'.join(parts)
+
+
+def format_param(key, value):
+    """Ein Hyperparameter als Teil des Laufnamens: lr 0.001 -> 'lr0.001', tiles -> 'T29SNB-T33UUP' (Kurzformen)."""
+    if key == 'tiles':
+        tiles = (value,) if isinstance(value, str) else value
+        return '-'.join(sorted(tile_code(t) for t in tiles))
+    if isinstance(value, float):
+        return f'{key}{value:g}'
+    return f'{key}{value}'
 
 
 def run_experiment(config, name_params=()):
@@ -228,7 +240,7 @@ def run_experiment(config, name_params=()):
         'modality_dropout': config['modality_dropout'],
     }
     image_datasets = {
-        x: BigEarthNetDataset(split=x, modalities=modalities, subset=config['subset'],
+        x: BigEarthNetDataset(split=x, modalities=modalities, tiles=config['tiles'], subset=config['subset'],
                               **(train_augment if x == 'train' else {}))
         for x in sets
     }
@@ -265,7 +277,7 @@ def run_experiment(config, name_params=()):
         'run_name': run_name,
         **config,
         'modalities': list(modalities),
-        'tiles': list(BigEarthNetDataset.TILE),     # für Vergleiche nach dem Hinzufügen weiterer Kacheln
+        'tiles': list(image_datasets['validation'].tiles),  # volle Kachelnamen (Kurzformen aufgelöst)
         'n_train': dataset_sizes['train'],
         'n_val': dataset_sizes['validation'],
     }

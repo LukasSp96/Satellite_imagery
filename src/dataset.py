@@ -10,7 +10,7 @@ import os
 import sys
 import json
 
-from src.paths import DATA_DIR, norm_stats_path
+from src.paths import DATA_DIR, norm_stats_path, tile_code
 from src.clouds import cloud_mask, add_clouds, random_clouds
 
 class BigEarthNetDataset(Dataset):
@@ -45,8 +45,9 @@ class BigEarthNetDataset(Dataset):
     META_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2-Metadata')
     S1_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S1')
     S2_DIR = os.path.join(DATA_DIR, 'BigEarthNet-S2')
-    # Verwendete Kacheln (je ein Aufnahmedatum pro Ort).
-    # Für neue Kombinationen Normalisierungswerte berechnen: python -m scripts.compute_norm_stats
+    # Standard-Kacheln (je ein Aufnahmedatum pro Ort), wenn beim Erzeugen keine tiles angegeben werden.
+    # Pro Lauf wählbar über config['tiles'] bzw. BigEarthNetDataset(tiles=...), auch als Kurzform ('T33UUP', ...).
+    # Für neue Kombinationen Normalisierungswerte berechnen: python -m scripts.compute_norm_stats --tiles ...
     TILE = (
         'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP',     # Österreich,  3.305 Patches
         'S2A_MSIL2A_20171201T112431_N9999_R037_T29SNB',     # Portugal,    8.011 Patches (Meer, Küste, Strand, Dauerkulturen, Agroforst)
@@ -55,8 +56,9 @@ class BigEarthNetDataset(Dataset):
 
     def __init__(self, split='train', modalities=('s2', 's1'), normalize=True,
                  subset='clean', cloud_coverage=0.0, cloud_aug_max=0.0, cloud_aug_prob=0.5,
-                 modality_dropout=0.0):
-        """subset:           'clean' (ohne Wolken/Schnee), 'cloudy' (echte Wolken), 'all'
+                 modality_dropout=0.0, tiles=None):
+        """tiles:            Kacheln, volle Namen oder Kurzform ('T33UUP'); None = TILE (Standard)
+        subset:           'clean' (ohne Wolken/Schnee), 'cloudy' (echte Wolken), 'all'
         cloud_coverage:   AUSWERTUNG  feste synthetische Wolke pro Patch (seed=index), 0..1
         cloud_aug_max:    TRAINING  zufällige Wolken bis zu dieser Bedeckung (mit Wahrscheinlichkeit cloud_aug_prob)
         modality_dropout: TRAINING  Wahrscheinlichkeit, S2 komplett auszublenden (nur bei S2+S1)"""
@@ -73,34 +75,36 @@ class BigEarthNetDataset(Dataset):
         if 's1' in modalities:
             self.band_names.extend(self.S1_BANDS)
 
+        self.tiles = self.resolve_tiles(self.TILE if tiles is None else tiles)
+
         self.subset = subset
         self.normalize = normalize
         if normalize:
             # Normalisierungswerte passend zu Kacheln + subset, z. B. data/norm_stats/T29SNB-T29UNB-T33UUP_clean.json
-            self.norm_stats_path = norm_stats_path(self.TILE, subset)
+            self.norm_stats_path = norm_stats_path(self.tiles, subset)
+            # Befehl zum Nachberechnen (volle Namen, weil Kurzformen mehrdeutig sein können)
+            compute_cmd = f'python -m scripts.compute_norm_stats --subset {subset} --tiles {" ".join(self.tiles)}'
             if not os.path.exists(self.norm_stats_path):
                 raise FileNotFoundError(
                     f'Keine Normalisierungswerte für diese Kacheln und subset={subset!r}: {self.norm_stats_path}\n'
-                    f'Berechnen und committen: python -m scripts.compute_norm_stats --subset {subset}')
+                    f'Berechnen und committen: {compute_cmd}')
             with open(self.norm_stats_path, 'r', encoding='utf-8') as file:
                 norm_json = json.load(file)
 
             # Zweite Absicherung: passt der INHALT zum Namen? (z. B. Datei von Hand kopiert/umbenannt)
             source = norm_json['source']
-            if set(source['tiles']) != set(self.TILE) or source.get('subset') != subset:
+            if set(source['tiles']) != set(self.tiles) or source.get('subset') != subset:
                 raise ValueError(f'{self.norm_stats_path} wurde für andere Daten berechnet '
                                  f'(subset={source.get("subset")!r}, {len(source["tiles"])} Kacheln). '
-                                 f'Neu berechnen: python -m scripts.compute_norm_stats --subset {subset}')
+                                 f'Neu berechnen: {compute_cmd}')
 
             band_stats = norm_json['bands']
             self.mean = torch.tensor([band_stats[b]['mean'] for b in self.band_names], dtype=torch.float32)
             self.std = torch.tensor([band_stats[b]['std'] for b in self.band_names], dtype=torch.float32)
 
-        # Metadaten laden, filtern, self.df speichern
+        # Metadaten: beide Parquet-Dateien laden und zusammenfügen, wie in explore_data.py
         clean = pd.read_parquet(os.path.join(self.META_DIR, 'metadata.parquet'))
         cloudy = pd.read_parquet(os.path.join(self.META_DIR, 'metadata_for_patches_with_snow_cloud_or_shadow.parquet'))
-
-        ######## Beide Parquet-Dateien laden und zusammenfügen, wie in explore_data.py
         df_all = pd.concat([clean, cloudy], ignore_index=True)
 
         # NEU: Wolken-/Schnee-Filter
@@ -112,11 +116,9 @@ class BigEarthNetDataset(Dataset):
             df_all = df_all[df_all['contains_cloud_or_shadow'] & ~df_all['contains_seasonal_snow']]
         # subset == 'all': keine Filterung
 
-        if len(self.TILE) > 0:
-            df_tile = df_all[df_all['patch_id'].str.startswith(self.TILE)]
-            self.data_metadata = df_tile[df_tile['split']==split].reset_index(drop=True)
-        else:
-            self.data_metadata = df_all[df_all['split']==split].reset_index(drop=True)
+        # Nur Patches der gewählten Kacheln (patch_id = '<kachel>_<zeile>_<spalte>') und des gewünschten Splits
+        df_tile = df_all[df_all['patch_id'].str.startswith(self.tiles)]
+        self.data_metadata = df_tile[df_tile['split'] == split].reset_index(drop=True)
 
         # Labels ---> X, Y Labels werden von __getitem__ geladen
         self.n_samples = self.data_metadata.shape[0]
@@ -174,6 +176,26 @@ class BigEarthNetDataset(Dataset):
         # len(Dataset) -- Anzahl Patches in der Liste
         return self.n_samples
 
+
+    @classmethod
+    def resolve_tiles(cls, tiles):
+        """Kurzformen in volle Kachelnamen übersetzen, sortiert und ohne Duplikate:
+        ('T33UUP', 'S2A_..._T29SNB') -> ('S2A_MSIL2A_20171201T112431_N9999_R037_T29SNB', 'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP')
+        Gesucht wird unter den ENTPACKTEN Kacheln (Ordner in BigEarthNet-S2/): In den Metadaten gibt es manche
+        Kacheln mit mehreren Aufnahmedaten (T29SNB 3x), entpackt ist pro Ort normalerweise nur eine.
+        Fehler, wenn eine Kachel nicht entpackt ist oder die Kurzform trotzdem mehrdeutig ist."""
+        if isinstance(tiles, str):
+            tiles = (tiles,)            # ein einzelner String wäre sonst ein Tupel aus Buchstaben
+        available = sorted(d for d in os.listdir(cls.S2_DIR) if os.path.isdir(os.path.join(cls.S2_DIR, d)))
+        resolved = []
+        for t in tiles:
+            hits = [k for k in available if k == t or tile_code(k) == t]
+            if len(hits) != 1:
+                raise ValueError(f'Kachel {t!r}: {len(hits)} passende entpackte Kacheln in {cls.S2_DIR} '
+                                 f'({hits if hits else "nicht entpackt"}). Vollen Kachelnamen angeben '
+                                 f'oder Kachel entpacken (README). Vorhanden: {[tile_code(a) for a in available]}')
+            resolved.append(hits[0])
+        return tuple(sorted(set(resolved)))
 
     def read_band(self, base_dir, patch_name, band):
         """Liest ein einzelnes Band (eine .tif-Datei) als 2D-NumPy-Array."""

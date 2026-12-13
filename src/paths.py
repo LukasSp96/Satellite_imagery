@@ -47,26 +47,31 @@ RUNS_DIR = os.path.join(OUTPUT_DIR, 'runs')                     # ein Unterordne
 
 # Normalisierungswerte gehören zum Code und liegen deshalb im Repo, nicht bei den Bilddaten.
 # Auf Kaggle kommen sie so über "git clone" mit, der Kaggle-Datensatz enthält nur Rohdaten.
-# Eine Datei pro Datenkonstellation (Kacheln + subset), z. B. data/norm_stats/T29SNB-T29UNB-T33UUP_clean.json
+# Eine Datei pro Datenkonstellation (Kacheln + subset),
+# z. B. data/norm_stats/T29SNB-20171201+T29UNB-20180529+T33UUP-20170613_clean.json
 NORM_STATS_DIR = os.path.join(PROJECT_ROOT, 'data', 'norm_stats')
 MAX_TILES_IN_NAME = 4       # bei mehr Kacheln würde der Dateiname zu lang -> Kurz-Hash statt Kachelliste
 
 
 def tile_code(tile):
-    """'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP' -> 'T33UUP' (Kachelkennung = letzter Namensteil)"""
+    """'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP' -> 'T33UUP' (Kachelkennung = letzter Namensteil).
+    Achtung: nicht eindeutig, BigEarthNet enthält manche Kacheln mit mehreren Aufnahmedaten (z. B. T29SNB 3x)."""
     return tile.rsplit('_', 1)[-1]
+
+
+def tile_label(tile):
+    """'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP' -> 'T33UUP-20170613' (Kachel + Aufnahmedatum = eindeutig)"""
+    return f'{tile_code(tile)}-{tile.split("_")[2][:8]}'
 
 
 def norm_stats_name(tiles, subset):
     """Eindeutiger Name für eine Datenkonstellation, unabhängig von der Reihenfolge der Kacheln.
-    ('...T33UUP', '...T29SNB'), 'clean' -> 'T29SNB-T33UUP_clean'
+    ('...20170613..._T33UUP', '...20171201..._T29SNB'), 'clean' -> 'T29SNB-20171201+T33UUP-20170613_clean'
     Viele Kacheln: '12tiles-3f9a1c2e_clean' (Hash über die vollständigen, sortierten Kachelnamen)."""
     tiles = sorted(tiles)
-    codes = [tile_code(t) for t in tiles]
-    if len(tiles) <= MAX_TILES_IN_NAME and len(set(codes)) == len(codes):
-        key = '-'.join(sorted(codes))
+    if len(tiles) <= MAX_TILES_IN_NAME:
+        key = '+'.join(sorted(tile_label(t) for t in tiles))
     else:
-        # zu viele Kacheln oder dieselbe Kachel an zwei Aufnahmedaten -> Hash ist eindeutig
         key = f'{len(tiles)}tiles-{hashlib.sha1(",".join(tiles).encode()).hexdigest()[:8]}'
     return f'{key}_{subset}'
 

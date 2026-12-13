@@ -14,6 +14,7 @@ from torch.utils.data import DataLoader
 ###     Aufruf vom Projektordner aus:                                                   ###
 ###        python -m scripts.compute_norm_stats                  (subset 'clean')       ###
 ###        python -m scripts.compute_norm_stats --subset all                            ###
+###        python -m scripts.compute_norm_stats --tiles T33UUP T29SNB  (andere Kacheln) ###
 ###     Danach die neue Datei committen, damit alle im Team dieselben Werte nutzen.     ###
 ###########################################################################################
 
@@ -22,11 +23,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Normalisierungswerte für eine Datenkonstellation berechnen')
     parser.add_argument('--subset', default='clean', choices=['clean', 'all', 'cloudy'],
                         help="welche Patches: 'clean' (ohne Wolken/Schnee), 'all', 'cloudy'")
+    parser.add_argument('--tiles', nargs='+', default=None,
+                        help="Kacheln (volle Namen oder Kurzform wie T33UUP); ohne Angabe: TILE aus dataset.py")
     args = parser.parse_args()
 
     # Only train data - to prevent data leakage
-    dataset = BigEarthNetDataset(split='train', normalize=False, subset=args.subset)
-    out_path = norm_stats_path(dataset.TILE, args.subset)
+    dataset = BigEarthNetDataset(split='train', normalize=False, subset=args.subset, tiles=args.tiles)
+    out_path = norm_stats_path(dataset.tiles, args.subset)
     print(f'Berechne {out_path} aus {len(dataset)} Train-Patches ...')
 
     dataloader = DataLoader(dataset=dataset, batch_size=64, shuffle=False, num_workers=4)
@@ -72,7 +75,7 @@ if __name__ == "__main__":
     # ---------------------------------------------------------------
     stats = {
         'source': {
-            'tiles': list(dataset.TILE),        # aus welchen Kacheln die Werte stammen
+            'tiles': list(dataset.tiles),       # aus welchen Kacheln die Werte stammen (volle Namen)
             'subset': args.subset,              # welche Patches (clean / all / cloudy)
             'split': 'train',
             'n_patches': len(dataset),

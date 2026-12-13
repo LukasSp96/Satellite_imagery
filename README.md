@@ -100,7 +100,9 @@ data/
     └── metadata_for_patches_with_snow_cloud_or_shadow.parquet
 ```
 
-Aktuell verwendet (`TILE` in `src/dataset.py`), jeweils S1 und S2, zusammen 15.215 Patches mit allen 19 Klassen:
+Entpackt und standardmäßig verwendet (`TILE` in `src/dataset.py`), jeweils S1 und S2, zusammen 15.215 Patches mit allen 19 Klassen.
+Pro Lauf lassen sich die Kacheln über `config['tiles']` wählen, auch als Kurzform, z. B. `'tiles': ('T33UUP',)` im `GRID`
+(Kurzformen werden gegen die entpackten Kacheln aufgelöst):
 
 | Kachel | Land | Aufnahme | Patches | train / validation / test |
 |---|---|---|---:|---|
@@ -112,7 +114,7 @@ Die Tabelle zählt alle Patches. Standardmäßig (`subset='clean'`) lässt das D
 wie von BigEarthNet empfohlen: dann train / validation / test = 6845 / 3803 / 4322.
 
 **Normalisierungswerte** liegen pro Datenkonstellation (Kacheln + subset) in `data/norm_stats/`, z. B.
-`T29SNB-T29UNB-T33UUP_clean.json`. Das Dataset wählt die passende Datei automatisch und bricht mit einer Meldung ab,
+`T29SNB-20171201+T29UNB-20180529+T33UUP-20170613_clean.json` (Kachel + Aufnahmedatum). Das Dataset wählt die passende Datei automatisch und bricht mit einer Meldung ab,
 wenn sie fehlt. Für eine neue Konstellation einmal berechnen und die Datei committen:
 `python -m scripts.compute_norm_stats --subset clean`
 

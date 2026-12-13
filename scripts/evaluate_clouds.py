@@ -52,11 +52,12 @@ def evaluate_run(run_dir):
     model.load_state_dict(torch.load(os.path.join(run_dir, 'model.pth'), map_location=DEVICE))
     model.eval()
 
+    tiles = cfg.get('tiles')            # dieselben Kacheln wie im Training (None = Standard)
     rows = []
     for c in COVERAGES:
-        ds = BigEarthNetDataset(split=SPLIT, modalities=mods, cloud_coverage=c)
+        ds = BigEarthNetDataset(split=SPLIT, modalities=mods, cloud_coverage=c, tiles=tiles)
         rows.append({'kind': 'synthetic', 'coverage': c, **evaluate(model, ds)})
-    ds = BigEarthNetDataset(split=SPLIT, modalities=mods, subset='cloudy')
+    ds = BigEarthNetDataset(split=SPLIT, modalities=mods, subset='cloudy', tiles=tiles)
     if len(ds) > 0:
         rows.append({'kind': 'real', 'coverage': None, **evaluate(model, ds)})
 
