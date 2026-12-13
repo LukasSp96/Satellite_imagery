@@ -56,9 +56,12 @@ class BigEarthNetDataset(Dataset):
 
     def __init__(self, split='train', modalities=('s2', 's1'), normalize=True,
                  subset='clean', cloud_coverage=0.0, cloud_aug_max=0.0, cloud_aug_prob=0.5,
-                 modality_dropout=0.0, tiles=None):
+                 modality_dropout=0.0, tiles=None, norm_subset=None):
         """tiles:            Kacheln, volle Namen oder Kurzform ('T33UUP'); None = TILE (Standard)
         subset:           'clean' (ohne Wolken/Schnee), 'cloudy' (echte Wolken), 'all'
+        norm_subset:      mit den Normalisierungswerten welches subsets normalisieren? None = wie subset.
+                          Für die Auswertung: immer die Werte aus dem TRAINING des Modells, z. B.
+                          subset='cloudy', norm_subset='clean' (echte Wolkenbilder, Normalisierung wie im Training)
         cloud_coverage:   AUSWERTUNG  feste synthetische Wolke pro Patch (seed=index), 0..1
         cloud_aug_max:    TRAINING  zufällige Wolken bis zu dieser Bedeckung (mit Wahrscheinlichkeit cloud_aug_prob)
         modality_dropout: TRAINING  Wahrscheinlichkeit, S2 komplett auszublenden (nur bei S2+S1)"""
@@ -78,22 +81,24 @@ class BigEarthNetDataset(Dataset):
         self.tiles = self.resolve_tiles(self.TILE if tiles is None else tiles)
 
         self.subset = subset
+        self.norm_subset = subset if norm_subset is None else norm_subset
         self.normalize = normalize
         if normalize:
-            # Normalisierungswerte passend zu Kacheln + subset, z. B. data/norm_stats/T29SNB-T29UNB-T33UUP_clean.json
-            self.norm_stats_path = norm_stats_path(self.tiles, subset)
+            # Normalisierungswerte passend zu Kacheln + subset, z. B. data/norm_stats/T29SNB-...+T33UUP-20170613_clean.json
+            norm_sub = self.norm_subset
+            self.norm_stats_path = norm_stats_path(self.tiles, norm_sub)
             # Befehl zum Nachberechnen (volle Namen, weil Kurzformen mehrdeutig sein können)
-            compute_cmd = f'python -m scripts.compute_norm_stats --subset {subset} --tiles {" ".join(self.tiles)}'
+            compute_cmd = f'python -m scripts.compute_norm_stats --subset {norm_sub} --tiles {" ".join(self.tiles)}'
             if not os.path.exists(self.norm_stats_path):
                 raise FileNotFoundError(
-                    f'Keine Normalisierungswerte für diese Kacheln und subset={subset!r}: {self.norm_stats_path}\n'
+                    f'Keine Normalisierungswerte für diese Kacheln und subset={norm_sub!r}: {self.norm_stats_path}\n'
                     f'Berechnen und committen: {compute_cmd}')
             with open(self.norm_stats_path, 'r', encoding='utf-8') as file:
                 norm_json = json.load(file)
 
             # Zweite Absicherung: passt der INHALT zum Namen? (z. B. Datei von Hand kopiert/umbenannt)
             source = norm_json['source']
-            if set(source['tiles']) != set(self.tiles) or source.get('subset') != subset:
+            if set(source['tiles']) != set(self.tiles) or source.get('subset') != norm_sub:
                 raise ValueError(f'{self.norm_stats_path} wurde für andere Daten berechnet '
                                  f'(subset={source.get("subset")!r}, {len(source["tiles"])} Kacheln). '
                                  f'Neu berechnen: {compute_cmd}')
