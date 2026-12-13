@@ -39,6 +39,12 @@ DEFAULT_CONFIG = {
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines
     'fusion': 'early',              # 'early' | 'concat' | 'gated'
     'init_conv1': True,             # ImageNet-Filter für RGB in conv1 übernehmen
+    # Daten: 'clean' = ohne Patches mit Wolken/Schnee (Empfehlung BigEarthNet), 'cloudy', 'all'
+    'subset': 'clean',
+    # Robustheits-Training (src/clouds.py) - wirkt NUR auf den Train-Split, Validation bleibt unverändert:
+    'cloud_aug_max': 0.0,           # zufällige synthetische Wolken bis zu diesem Anteil (0..1), 0 = aus  -> Name cld<p>
+    'cloud_aug_prob': 0.5,          # Anteil der Trainingsbilder, die überhaupt Wolken bekommen
+    'modality_dropout': 0.0,        # Wahrscheinlichkeit, S2 komplett auszublenden (nur S2+S1), 0 = aus -> Name md<p>
     'lr': 0.0001,
     'batch_size': 32,
     'epochs': 4,
@@ -151,16 +157,36 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
     return model, history
 
 
+def check_config(config):
+    """Bricht ab, wenn die Config Einträge enthält, die es in DEFAULT_CONFIG nicht gibt.
+    Sonst würde ein Tippfehler (z. B. 'cloud_max' statt 'cloud_aug_max') nur in config.json landen,
+    aber nie wirken -> der Lauf wäre unbemerkt eine normale Baseline."""
+    unknown = set(config) - set(DEFAULT_CONFIG)
+    if unknown:
+        raise ValueError(f'Unbekannte Config-Einträge: {sorted(unknown)}. Erlaubt sind: {sorted(DEFAULT_CONFIG)}')
+    if config['modality_dropout'] > 0 and set(config['modalities']) != {'s2', 's1'}:
+        warnings.warn('modality_dropout wirkt nur bei modalities=(s2, s1) und wird hier ignoriert')
+    if config['cloud_aug_max'] > 0 and 's2' not in config['modalities']:
+        warnings.warn('cloud_aug_max wirkt nur mit S2 und wird hier ignoriert')
 
 
 def check_experiment_name(config):
-    """Warnt, wenn T<n> / E<n> im Experimentnamen nicht zu TILE bzw. epochs passen."""
+    """Warnt, wenn T<n> / E<n> / cld<p> / md<p> im Experimentnamen nicht zur Config passen
+    oder Wolken-Training / Modality Dropout aktiv sind, ohne im Namen zu stehen."""
     parts = config['experiment'].split('_')
-    expected = {'T': len(BigEarthNetDataset.TILE), 'E': config['epochs']}
+    expected = {
+        'T': len(BigEarthNetDataset.TILE),
+        'E': config['epochs'],
+        'cld': round(config['cloud_aug_max'] * 100),       # cld100 = Wolken bis 100 %
+        'md': round(config['modality_dropout'] * 100),     # md30 = 30 % Modality Dropout
+    }
     for prefix, value in expected.items():
-        for p in parts:
-            if p[:1] == prefix and p[1:].isdigit() and int(p[1:]) != value:
+        in_name = [p for p in parts if p.startswith(prefix) and p[len(prefix):].isdigit()]
+        for p in in_name:
+            if int(p[len(prefix):]) != value:
                 warnings.warn(f"Experiment '{config['experiment']}': {p} passt nicht zu {prefix}{value}")
+        if prefix in ('cld', 'md') and value > 0 and not in_name:
+            warnings.warn(f"Experiment '{config['experiment']}': {prefix}{value} ist aktiv, fehlt aber im Namen")
 
 
 def make_run_name(config, name_params=()):
@@ -179,6 +205,7 @@ def run_experiment(config, name_params=()):
     config: Dictionary wie DEFAULT_CONFIG. name_params: siehe make_run_name. Gibt den Run-Ordner zurück.
     """
     modalities = tuple(config['modalities'])
+    check_config(config)
     check_experiment_name(config)
 
     # Seed VOR Modell und DataLoadern setzen: beeinflusst Gewichtsinitialisierung und Shuffle-Reihenfolge
@@ -194,8 +221,16 @@ def run_experiment(config, name_params=()):
     #########################################################################
 
     sets = ['train', 'validation']
+    # Wolken und Modality Dropout nur im Training: Validation misst immer auf denselben, unveränderten Bildern
+    train_augment = {
+        'cloud_aug_max': config['cloud_aug_max'],
+        'cloud_aug_prob': config['cloud_aug_prob'],
+        'modality_dropout': config['modality_dropout'],
+    }
     image_datasets = {
-        x: BigEarthNetDataset(split=x, modalities=modalities) for x in sets
+        x: BigEarthNetDataset(split=x, modalities=modalities, subset=config['subset'],
+                              **(train_augment if x == 'train' else {}))
+        for x in sets
     }
     in_channels = len(image_datasets['train'].band_names)   # 12, 10 oder 2, je nach modalities
 
