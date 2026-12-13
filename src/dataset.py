@@ -12,6 +12,7 @@ import json
 import warnings
 
 from src.paths import DATA_DIR, NORM_STATS_PATH
+from src.clouds import cloud_mask, add_clouds, random_clouds
 
 class BigEarthNetDataset(Dataset):
 
@@ -53,8 +54,18 @@ class BigEarthNetDataset(Dataset):
     )
     NORM_STATS_PATH = NORM_STATS_PATH       # liegt im Repo (data/norm_stats.json), nicht bei den Bilddaten
 
-    def __init__(self, split='train', modalities=('s2', 's1'), normalize=True):
+    def __init__(self, split='train', modalities=('s2', 's1'), normalize=True,
+                 subset='clean', cloud_coverage=0.0, cloud_aug_max=0.0, cloud_aug_prob=0.5,
+                 modality_dropout=0.0):
+        """subset:           'clean' (ohne Wolken/Schnee), 'cloudy' (echte Wolken), 'all'
+        cloud_coverage:   AUSWERTUNG  feste synthetische Wolke pro Patch (seed=index), 0..1
+        cloud_aug_max:    TRAINING  zufällige Wolken bis zu dieser Bedeckung (mit Wahrscheinlichkeit cloud_aug_prob)
+        modality_dropout: TRAINING  Wahrscheinlichkeit, S2 komplett auszublenden (nur bei S2+S1)"""
         self.modalities = modalities
+        self.cloud_coverage = cloud_coverage          # NEU
+        self.cloud_aug_max = cloud_aug_max            # NEU
+        self.cloud_aug_prob = cloud_aug_prob          # NEU
+        self.modality_dropout = modality_dropout      # NEU
         self.class_to_idx = {name: i for i, name in enumerate(self.CLASSES)}
 
         self.band_names = []
@@ -87,6 +98,16 @@ class BigEarthNetDataset(Dataset):
 
         ######## Beide Parquet-Dateien laden und zusammenfügen, wie in explore_data.py
         df_all = pd.concat([clean, cloudy], ignore_index=True)
+
+        # NEU: Wolken-/Schnee-Filter
+        for c in ['contains_cloud_or_shadow', 'contains_seasonal_snow']:
+            df_all[c] = df_all[c].fillna(False).astype(bool)
+        if subset == 'clean':        # Training/Validierung: ohne Wolken und Schnee
+            df_all = df_all[~(df_all['contains_cloud_or_shadow'] | df_all['contains_seasonal_snow'])]
+        elif subset == 'cloudy':     # echte Wolken als eigenes Testset (ohne Schnee)
+            df_all = df_all[df_all['contains_cloud_or_shadow'] & ~df_all['contains_seasonal_snow']]
+        # subset == 'all': keine Filterung
+
         if len(self.TILE) > 0:
             df_tile = df_all[df_all['patch_id'].str.startswith(self.TILE)]
             self.data_metadata = df_tile[df_tile['split']==split].reset_index(drop=True)
@@ -122,8 +143,21 @@ class BigEarthNetDataset(Dataset):
             channels.append(torch.stack(bands))
 
         x = torch.cat(channels, dim=0)
+
+        # NEU: Wolken auf ROHWERTE (S2 = erste 10 Kanäle)
+        if 's2' in self.modalities:
+            if self.cloud_coverage > 0:                       # Auswertung: für jedes Modell dieselbe Wolke
+                x[:10] = add_clouds(x[:10], cloud_mask(self.cloud_coverage, seed=index))
+            elif self.cloud_aug_max > 0 and torch.rand(1).item() < self.cloud_aug_prob:
+                x[:10] = random_clouds(x[:10], self.cloud_aug_max)     # Training: zufällige Wolke
+
         if self.normalize:
             x = (x - self.mean[:, None, None]) / self.std[:, None, None]
+
+        # NEU: Modality Dropout NACH der Normalisierung: 0 = Mittelwert = "keine Information"
+        if (self.modality_dropout > 0 and 's2' in self.modalities and 's1' in self.modalities
+                and torch.rand(1).item() < self.modality_dropout):
+            x[:10] = 0
 
         ##### Labels
         y = torch.zeros(len(self.CLASSES), dtype=torch.float32)

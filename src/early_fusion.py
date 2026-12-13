@@ -16,6 +16,7 @@ from torchmetrics.classification import MultilabelAveragePrecision, MultilabelF1
 
 from src.dataset import BigEarthNetDataset
 from src.paths import RUNS_DIR
+from src.models import build_model
 
 import time
 import copy
@@ -36,6 +37,8 @@ DEFAULT_CONFIG = {
     'experiment': 'EF_T3_E4',
     'model': 'resnet18',
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines
+    'fusion': 'early',              # 'early' | 'concat' | 'gated'
+    'init_conv1': True,             # ImageNet-Filter für RGB in conv1 übernehmen
     'lr': 0.0001,
     'batch_size': 32,
     'epochs': 4,
@@ -148,18 +151,6 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
     return model, history
 
 
-def build_model(in_channels):
-    """ResNet18 (ImageNet) für Fine-Tuning: conv1 mit in_channels Eingängen, fc mit 19 Ausgängen.
-    KEIN FREEZING: Satellitenbilder unterscheiden sich stark von ImageNet-Fotos, daher lernt das ganze Netz mit.
-    """
-    model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-
-    # Original: Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False) -> nur die Eingangskanäle ändern
-    model.conv1 = nn.Conv2d(in_channels, 64, kernel_size=7, stride=2, padding=3, bias=False)
-
-    num_ftrs = model.fc.in_features
-    model.fc = nn.Linear(num_ftrs, NUM_CLASSES)   ### Requires_grad = True by default
-    return model
 
 
 def check_experiment_name(config):
@@ -222,7 +213,7 @@ def run_experiment(config, name_params=()):
     ###                      Model, Loss, Optimizer                       ###
     #########################################################################
 
-    model = build_model(in_channels).to(DEVICE)
+    model = build_model(modalities, config['fusion'], config['init_conv1']).to(DEVICE)
 
     criterion = nn.BCEWithLogitsLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=config['lr'])
