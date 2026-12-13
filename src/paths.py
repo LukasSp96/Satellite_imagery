@@ -7,6 +7,7 @@
 #          Ausgaben in /kaggle/working/outputs/ (wird bei "Save Version" mitgespeichert)
 
 import os
+import hashlib
 import warnings
 from pathlib import Path
 
@@ -44,6 +45,32 @@ else:
 
 RUNS_DIR = os.path.join(OUTPUT_DIR, 'runs')                     # ein Unterordner pro Trainingslauf
 
-# Normalisierungswerte gehören zum Code (hängen von TILE ab) und liegen deshalb im Repo, nicht bei den Bilddaten.
-# Auf Kaggle kommt die Datei so über "git clone" mit, der Kaggle-Datensatz enthält nur Rohdaten.
-NORM_STATS_PATH = os.path.join(PROJECT_ROOT, 'data', 'norm_stats.json')
+# Normalisierungswerte gehören zum Code und liegen deshalb im Repo, nicht bei den Bilddaten.
+# Auf Kaggle kommen sie so über "git clone" mit, der Kaggle-Datensatz enthält nur Rohdaten.
+# Eine Datei pro Datenkonstellation (Kacheln + subset), z. B. data/norm_stats/T29SNB-T29UNB-T33UUP_clean.json
+NORM_STATS_DIR = os.path.join(PROJECT_ROOT, 'data', 'norm_stats')
+MAX_TILES_IN_NAME = 4       # bei mehr Kacheln würde der Dateiname zu lang -> Kurz-Hash statt Kachelliste
+
+
+def tile_code(tile):
+    """'S2A_MSIL2A_20170613T101031_N9999_R022_T33UUP' -> 'T33UUP' (Kachelkennung = letzter Namensteil)"""
+    return tile.rsplit('_', 1)[-1]
+
+
+def norm_stats_name(tiles, subset):
+    """Eindeutiger Name für eine Datenkonstellation, unabhängig von der Reihenfolge der Kacheln.
+    ('...T33UUP', '...T29SNB'), 'clean' -> 'T29SNB-T33UUP_clean'
+    Viele Kacheln: '12tiles-3f9a1c2e_clean' (Hash über die vollständigen, sortierten Kachelnamen)."""
+    tiles = sorted(tiles)
+    codes = [tile_code(t) for t in tiles]
+    if len(tiles) <= MAX_TILES_IN_NAME and len(set(codes)) == len(codes):
+        key = '-'.join(sorted(codes))
+    else:
+        # zu viele Kacheln oder dieselbe Kachel an zwei Aufnahmedaten -> Hash ist eindeutig
+        key = f'{len(tiles)}tiles-{hashlib.sha1(",".join(tiles).encode()).hexdigest()[:8]}'
+    return f'{key}_{subset}'
+
+
+def norm_stats_path(tiles, subset):
+    """Pfad der Normalisierungswerte für diese Kacheln und dieses subset."""
+    return os.path.join(NORM_STATS_DIR, f'{norm_stats_name(tiles, subset)}.json')

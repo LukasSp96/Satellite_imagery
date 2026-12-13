@@ -1,21 +1,33 @@
 import os
 import json
+import argparse
 import torch
 import numpy as np
 from src.dataset import BigEarthNetDataset
+from src.paths import norm_stats_path
 from torch.utils.data import DataLoader
 
 
 ###########################################################################################
-###     Mittelwert und eine Standardabweichung über alle Pixel aller Train-Patches      ###
-###     -> data/norm_stats.json. Neu ausführen, wenn sich TILE im Dataset ändert.       ###
-###     Aufruf vom Projektordner aus:  python -m scripts.compute_norm_stats             ###
+###     Mittelwert und Standardabweichung über alle Pixel aller Train-Patches           ###
+###     -> data/norm_stats/<kacheln>_<subset>.json (eine Datei pro Datenkonstellation)  ###
+###     Aufruf vom Projektordner aus:                                                   ###
+###        python -m scripts.compute_norm_stats                  (subset 'clean')       ###
+###        python -m scripts.compute_norm_stats --subset all                            ###
+###     Danach die neue Datei committen, damit alle im Team dieselben Werte nutzen.     ###
 ###########################################################################################
 
 if __name__ == "__main__":
 
+    parser = argparse.ArgumentParser(description='Normalisierungswerte für eine Datenkonstellation berechnen')
+    parser.add_argument('--subset', default='clean', choices=['clean', 'all', 'cloudy'],
+                        help="welche Patches: 'clean' (ohne Wolken/Schnee), 'all', 'cloudy'")
+    args = parser.parse_args()
+
     # Only train data - to prevent data leakage
-    dataset = BigEarthNetDataset(split='train', normalize=False)
+    dataset = BigEarthNetDataset(split='train', normalize=False, subset=args.subset)
+    out_path = norm_stats_path(dataset.TILE, args.subset)
+    print(f'Berechne {out_path} aus {len(dataset)} Train-Patches ...')
 
     dataloader = DataLoader(dataset=dataset, batch_size=64, shuffle=False, num_workers=4)
 
@@ -61,6 +73,7 @@ if __name__ == "__main__":
     stats = {
         'source': {
             'tiles': list(dataset.TILE),        # aus welchen Kacheln die Werte stammen
+            'subset': args.subset,              # welche Patches (clean / all / cloudy)
             'split': 'train',
             'n_patches': len(dataset),
             'n_pixels_per_channel': n_pixels,
@@ -71,7 +84,7 @@ if __name__ == "__main__":
         },
     }
 
-    out_path = dataset.NORM_STATS_PATH
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(stats, f, indent=2)
     print(f'\nGespeichert: {out_path}')
