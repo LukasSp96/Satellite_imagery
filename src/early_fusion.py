@@ -34,14 +34,16 @@ DEFAULT_CONFIG = {
     # Experiment = Gruppe von Läufen, die zusammen verglichen werden -> Ordner outputs/runs/<experiment>/
     # Name aus dem, was im Experiment GLEICH bleibt: EF/LF (Fusion), T<n> (Kacheln), E<n> (Epochen),
     # optional aug, cld<p>, md<p>; lr/bs nur, wenn vom Standard abweichend. Beispiel: 'EF_T3_E15_aug'
-    'experiment': 'EF_T3_E4',
+    'experiment': 'EF_T3_E15',
     'model': 'resnet18',
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines
     'fusion': 'early',              # 'early' | 'concat' | 'gated'
     'init_conv1': True,             # ImageNet-Filter für RGB in conv1 übernehmen
+    'cloud_aug_max': 0.0,           # Training mit synthetischen Wolken bis zu dieser Bedeckung (z. B. 1.0)
+    'modality_dropout': 0.0,        # Wahrscheinlichkeit, S2 beim Training auszublenden (z. B. 0.3)
     'lr': 0.0001,
     'batch_size': 32,
-    'epochs': 4,
+    'epochs': 15,
     'seed': 0,                      # gleicher Seed = gleiche Initialisierung und Batch-Reihenfolge -> reproduzierbar
     # Nach dieser Validation-Metrik wird das beste Modell (= beste Epoche) ausgewählt.
     # micro statt macro: macro wird durch Klassen verzerrt, die in der Kachel gar nicht vorkommen.
@@ -74,6 +76,8 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
     # Eine Zeile pro Epoche und Phase -> wird in run_experiment() als history.csv gespeichert
     history = []
 
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()      # Spitzenwert ab hier messen
     for epoch in range(num_epochs):
         print(f'Epoch {epoch}/{num_epochs-1}')
         print('-' * 10)
@@ -132,6 +136,7 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
                 **{name: value.item() for name, value in results.items()},   # mAP_macro, mAP_micro, F1_macro, F1_micro
                 'lr': lr,
                 'seconds': time.time() - phase_start,
+                'gpu_mem_gb': torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0,
             })
 
             # deep copy the model
@@ -195,7 +200,10 @@ def run_experiment(config, name_params=()):
 
     sets = ['train', 'validation']
     image_datasets = {
-        x: BigEarthNetDataset(split=x, modalities=modalities) for x in sets
+        'train': BigEarthNetDataset(split='train', modalities=modalities,
+                                    cloud_aug_max=config['cloud_aug_max'],
+                                    modality_dropout=config['modality_dropout']),
+        'validation': BigEarthNetDataset(split='validation', modalities=modalities),
     }
     in_channels = len(image_datasets['train'].band_names)   # 12, 10 oder 2, je nach modalities
 
@@ -219,7 +227,8 @@ def run_experiment(config, name_params=()):
     optimizer = torch.optim.Adam(model.parameters(), lr=config['lr'])
 
     # scheduler
-    step_lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=7, gamma=0.1)  # Alle 7 Epochen wird die Learning rate mit Gamma multipliziert
+    # Lernrate fällt über alle Epochen sanft (Kosinus) auf ~0, passt sich automatisch an 'epochs' an
+    step_lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config['epochs'])
 
     #########################################################################
     ###          Config speichern (VOR dem Training)                      ###
