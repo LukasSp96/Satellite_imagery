@@ -34,7 +34,7 @@ DEFAULT_CONFIG = {
     # Experiment = Gruppe von Läufen, die zusammen verglichen werden -> Ordner outputs/runs/<experiment>/
     # Name aus dem, was im Experiment GLEICH bleibt: EF/LF (Fusion), T<n> (Kacheln), E<n> (Epochen),
     # optional aug, cld<p>, md<p>; lr/bs nur, wenn vom Standard abweichend. Beispiel: 'EF_T3_E15_aug'
-    'experiment': 'EF_T3_E4',
+    'experiment': 'EF_T3_E15',
     'model': 'resnet18',
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines
     'fusion': 'early',              # 'early' | 'concat' | 'gated'
@@ -48,8 +48,9 @@ DEFAULT_CONFIG = {
     'cloud_aug_prob': 0.5,          # Anteil der Trainingsbilder, die überhaupt Wolken bekommen
     'modality_dropout': 0.0,        # Wahrscheinlichkeit, S2 komplett auszublenden (nur S2+S1), 0 = aus -> Name md<p>
     'lr': 0.0001,
+    'scheduler': 'cosine',          # 'cosine' (fällt über alle Epochen auf ~0) | 'step' (alle 7 Epochen x0,1)
     'batch_size': 32,
-    'epochs': 4,
+    'epochs': 15,
     'seed': 0,                      # gleicher Seed = gleiche Initialisierung und Batch-Reihenfolge -> reproduzierbar
     # Nach dieser Validation-Metrik wird das beste Modell (= beste Epoche) ausgewählt.
     # micro statt macro: macro wird durch Klassen verzerrt, die in der Kachel gar nicht vorkommen.
@@ -82,6 +83,8 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
     # Eine Zeile pro Epoche und Phase -> wird in run_experiment() als history.csv gespeichert
     history = []
 
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()      # Spitzenwert ab hier messen
     for epoch in range(num_epochs):
         print(f'Epoch {epoch}/{num_epochs-1}')
         print('-' * 10)
@@ -140,6 +143,7 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
                 **{name: value.item() for name, value in results.items()},   # mAP_macro, mAP_micro, F1_macro, F1_micro
                 'lr': lr,
                 'seconds': time.time() - phase_start,
+                'gpu_mem_gb': torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0,
             })
 
             # deep copy the model
@@ -166,6 +170,8 @@ def check_config(config):
     unknown = set(config) - set(DEFAULT_CONFIG)
     if unknown:
         raise ValueError(f'Unbekannte Config-Einträge: {sorted(unknown)}. Erlaubt sind: {sorted(DEFAULT_CONFIG)}')
+    if config['scheduler'] not in ('cosine', 'step'):
+        raise ValueError(f"scheduler muss 'cosine' oder 'step' sein, nicht {config['scheduler']!r}")
     if config['modality_dropout'] > 0 and set(config['modalities']) != {'s2', 's1'}:
         warnings.warn('modality_dropout wirkt nur bei modalities=(s2, s1) und wird hier ignoriert')
     if config['cloud_aug_max'] > 0 and 's2' not in config['modalities']:
@@ -266,7 +272,10 @@ def run_experiment(config, name_params=()):
     optimizer = torch.optim.Adam(model.parameters(), lr=config['lr'])
 
     # scheduler
-    step_lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=7, gamma=0.1)  # Alle 7 Epochen wird die Learning rate mit Gamma multipliziert
+    if config['scheduler'] == 'cosine':   # Lernrate fällt sanft (Kosinus) auf ~0, passt sich an 'epochs' an
+        step_lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config['epochs'])
+    else:                                 # 'step': alter Stand, alle 7 Epochen x0,1
+        step_lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=7, gamma=0.1)
 
     #########################################################################
     ###          Config speichern (VOR dem Training)                      ###
