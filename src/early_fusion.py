@@ -15,7 +15,7 @@ from torchmetrics import MetricCollection
 from torchmetrics.classification import MultilabelAveragePrecision, MultilabelF1Score
 
 from src.dataset import BigEarthNetDataset
-from src.paths import RUNS_DIR
+from src.paths import RUNS_DIR, tile_code
 from src.models import build_model
 
 import time
@@ -39,9 +39,16 @@ DEFAULT_CONFIG = {
     'modalities': ('s2', 's1'),     # ('s2', 's1') = Early Fusion, ('s2',) / ('s1',) = Baselines
     'fusion': 'early',              # 'early' | 'concat' | 'gated'
     'init_conv1': True,             # ImageNet-Filter für RGB in conv1 übernehmen
-    'cloud_aug_max': 0.0,           # Training mit synthetischen Wolken bis zu dieser Bedeckung (z. B. 1.0)
-    'modality_dropout': 0.0,        # Wahrscheinlichkeit, S2 beim Training auszublenden (z. B. 0.3)
+    # Daten: Kacheln als volle Namen oder Kurzform, z. B. ('T33UUP',) oder ('T33UUP', 'T29SNB', 'T29UNB') -> Name T<n>
+    'tiles': BigEarthNetDataset.TILE,
+    # 'clean' = ohne Patches mit Wolken/Schnee (Empfehlung BigEarthNet), 'cloudy', 'all'
+    'subset': 'clean',
+    # Robustheits-Training (src/clouds.py) - wirkt NUR auf den Train-Split, Validation bleibt unverändert:
+    'cloud_aug_max': 0.0,           # zufällige synthetische Wolken bis zu diesem Anteil (0..1), 0 = aus  -> Name cld<p>
+    'cloud_aug_prob': 0.5,          # Anteil der Trainingsbilder, die überhaupt Wolken bekommen
+    'modality_dropout': 0.0,        # Wahrscheinlichkeit, S2 komplett auszublenden (nur S2+S1), 0 = aus -> Name md<p>
     'lr': 0.0001,
+    'scheduler': 'cosine',          # 'cosine' (fällt über alle Epochen auf ~0) | 'step' (alle 7 Epochen x0,1)
     'batch_size': 32,
     'epochs': 15,
     'seed': 0,                      # gleicher Seed = gleiche Initialisierung und Batch-Reihenfolge -> reproduzierbar
@@ -156,16 +163,38 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
     return model, history
 
 
+def check_config(config):
+    """Bricht ab, wenn die Config Einträge enthält, die es in DEFAULT_CONFIG nicht gibt.
+    Sonst würde ein Tippfehler (z. B. 'cloud_max' statt 'cloud_aug_max') nur in config.json landen,
+    aber nie wirken -> der Lauf wäre unbemerkt eine normale Baseline."""
+    unknown = set(config) - set(DEFAULT_CONFIG)
+    if unknown:
+        raise ValueError(f'Unbekannte Config-Einträge: {sorted(unknown)}. Erlaubt sind: {sorted(DEFAULT_CONFIG)}')
+    if config['scheduler'] not in ('cosine', 'step'):
+        raise ValueError(f"scheduler muss 'cosine' oder 'step' sein, nicht {config['scheduler']!r}")
+    if config['modality_dropout'] > 0 and set(config['modalities']) != {'s2', 's1'}:
+        warnings.warn('modality_dropout wirkt nur bei modalities=(s2, s1) und wird hier ignoriert')
+    if config['cloud_aug_max'] > 0 and 's2' not in config['modalities']:
+        warnings.warn('cloud_aug_max wirkt nur mit S2 und wird hier ignoriert')
 
 
 def check_experiment_name(config):
-    """Warnt, wenn T<n> / E<n> im Experimentnamen nicht zu TILE bzw. epochs passen."""
+    """Warnt, wenn T<n> / E<n> / cld<p> / md<p> im Experimentnamen nicht zur Config passen
+    oder Wolken-Training / Modality Dropout aktiv sind, ohne im Namen zu stehen."""
     parts = config['experiment'].split('_')
-    expected = {'T': len(BigEarthNetDataset.TILE), 'E': config['epochs']}
+    expected = {
+        'T': 1 if isinstance(config['tiles'], str) else len(set(config['tiles'])),   # Anzahl Kacheln
+        'E': config['epochs'],
+        'cld': round(config['cloud_aug_max'] * 100),       # cld100 = Wolken bis 100 %
+        'md': round(config['modality_dropout'] * 100),     # md30 = 30 % Modality Dropout
+    }
     for prefix, value in expected.items():
-        for p in parts:
-            if p[:1] == prefix and p[1:].isdigit() and int(p[1:]) != value:
+        in_name = [p for p in parts if p.startswith(prefix) and p[len(prefix):].isdigit()]
+        for p in in_name:
+            if int(p[len(prefix):]) != value:
                 warnings.warn(f"Experiment '{config['experiment']}': {p} passt nicht zu {prefix}{value}")
+        if prefix in ('cld', 'md') and value > 0 and not in_name:
+            warnings.warn(f"Experiment '{config['experiment']}': {prefix}{value} ist aktiv, fehlt aber im Namen")
 
 
 def make_run_name(config, name_params=()):
@@ -173,9 +202,19 @@ def make_run_name(config, name_params=()):
     name_params: Hyperparameter, die im Experiment variieren (außer modalities/seed) -> kommen in den Namen.
     Zeitstempel am Ende, damit eine Wiederholung nichts überschreibt."""
     parts = ['_'.join(config['modalities'])]
-    parts += [f'{k}{config[k]:g}' if isinstance(config[k], float) else f'{k}{config[k]}' for k in name_params]
+    parts += [format_param(k, config[k]) for k in name_params]
     parts += [f"seed{config['seed']}", f'{datetime.now():%Y%m%d-%H%M%S}']
     return '_'.join(parts)
+
+
+def format_param(key, value):
+    """Ein Hyperparameter als Teil des Laufnamens: lr 0.001 -> 'lr0.001', tiles -> 'T29SNB-T33UUP' (Kurzformen)."""
+    if key == 'tiles':
+        tiles = (value,) if isinstance(value, str) else value
+        return '-'.join(sorted(tile_code(t) for t in tiles))
+    if isinstance(value, float):
+        return f'{key}{value:g}'
+    return f'{key}{value}'
 
 
 def run_experiment(config, name_params=()):
@@ -184,6 +223,7 @@ def run_experiment(config, name_params=()):
     config: Dictionary wie DEFAULT_CONFIG. name_params: siehe make_run_name. Gibt den Run-Ordner zurück.
     """
     modalities = tuple(config['modalities'])
+    check_config(config)
     check_experiment_name(config)
 
     # Seed VOR Modell und DataLoadern setzen: beeinflusst Gewichtsinitialisierung und Shuffle-Reihenfolge
@@ -199,11 +239,16 @@ def run_experiment(config, name_params=()):
     #########################################################################
 
     sets = ['train', 'validation']
+    # Wolken und Modality Dropout nur im Training: Validation misst immer auf denselben, unveränderten Bildern
+    train_augment = {
+        'cloud_aug_max': config['cloud_aug_max'],
+        'cloud_aug_prob': config['cloud_aug_prob'],
+        'modality_dropout': config['modality_dropout'],
+    }
     image_datasets = {
-        'train': BigEarthNetDataset(split='train', modalities=modalities,
-                                    cloud_aug_max=config['cloud_aug_max'],
-                                    modality_dropout=config['modality_dropout']),
-        'validation': BigEarthNetDataset(split='validation', modalities=modalities),
+        x: BigEarthNetDataset(split=x, modalities=modalities, tiles=config['tiles'], subset=config['subset'],
+                              **(train_augment if x == 'train' else {}))
+        for x in sets
     }
     in_channels = len(image_datasets['train'].band_names)   # 12, 10 oder 2, je nach modalities
 
@@ -227,8 +272,10 @@ def run_experiment(config, name_params=()):
     optimizer = torch.optim.Adam(model.parameters(), lr=config['lr'])
 
     # scheduler
-    # Lernrate fällt über alle Epochen sanft (Kosinus) auf ~0, passt sich automatisch an 'epochs' an
-    step_lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config['epochs'])
+    if config['scheduler'] == 'cosine':   # Lernrate fällt sanft (Kosinus) auf ~0, passt sich an 'epochs' an
+        step_lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config['epochs'])
+    else:                                 # 'step': alter Stand, alle 7 Epochen x0,1
+        step_lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=7, gamma=0.1)
 
     #########################################################################
     ###          Config speichern (VOR dem Training)                      ###
@@ -239,7 +286,7 @@ def run_experiment(config, name_params=()):
         'run_name': run_name,
         **config,
         'modalities': list(modalities),
-        'tiles': list(BigEarthNetDataset.TILE),     # für Vergleiche nach dem Hinzufügen weiterer Kacheln
+        'tiles': list(image_datasets['validation'].tiles),  # volle Kachelnamen (Kurzformen aufgelöst)
         'n_train': dataset_sizes['train'],
         'n_val': dataset_sizes['validation'],
     }

@@ -39,8 +39,8 @@ Ohne NVIDIA-GPU: in `requirements.txt` die Zeile `--extra-index-url ...` und die
 │   └── plotting.py           RunResults: Läufe einlesen, Tabellen, Lernkurven, Vergleiche
 ├── scripts/                  Hilfsskripte (einmalig bzw. bei Bedarf)
 │   ├── explore_data.py       Patches und Label-Verteilung anzeigen
-│   └── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats.json
-├── data/                     Metadaten + norm_stats.json im Repo, Bilddaten nicht (siehe unten)
+│   └── compute_norm_stats.py Mittelwert/Std pro Kanal -> data/norm_stats/<kacheln>_<subset>.json
+├── data/                     Metadaten + norm_stats/ im Repo, Bilddaten nicht (siehe unten)
 └── outputs/                  nicht im Repo: Läufe unter outputs/runs/<experiment>/<lauf>/, Plots unter outputs/figures/<experiment>/
 ```
 
@@ -59,7 +59,7 @@ damit Imports wie `from src.dataset import ...` funktionieren:
 
 ```powershell
 python -m scripts.explore_data          # Daten ansehen
-python -m scripts.compute_norm_stats    # Normalisierungswerte neu berechnen (nach Änderung der Kacheln)
+python -m scripts.compute_norm_stats    # Normalisierungswerte für neue Kacheln/subset berechnen (--subset clean|all|cloudy)
 python -m src.dataset                   # Tests des Datasets
 python -m src.early_fusion              # ein einzelner Trainingslauf mit DEFAULT_CONFIG
 python -m src.plotting                  # jedes Experiment einzeln auswerten: Tabelle + Plots in outputs/figures/<experiment>/
@@ -100,7 +100,9 @@ data/
     └── metadata_for_patches_with_snow_cloud_or_shadow.parquet
 ```
 
-Aktuell verwendet (`TILE` in `src/dataset.py`), jeweils S1 und S2, zusammen 15.215 Patches mit allen 19 Klassen:
+Entpackt und standardmäßig verwendet (`TILE` in `src/dataset.py`), jeweils S1 und S2, zusammen 15.215 Patches mit allen 19 Klassen.
+Pro Lauf lassen sich die Kacheln über `config['tiles']` wählen, auch als Kurzform, z. B. `'tiles': ('T33UUP',)` im `GRID`
+(Kurzformen werden gegen die entpackten Kacheln aufgelöst):
 
 | Kachel | Land | Aufnahme | Patches | train / validation / test |
 |---|---|---|---:|---|
@@ -108,8 +110,13 @@ Aktuell verwendet (`TILE` in `src/dataset.py`), jeweils S1 und S2, zusammen 15.2
 | `S2A_MSIL2A_20171201T112431_N9999_R037_T29SNB` | Portugal | 01.12.2017 | 8.011 | 3847 / 2053 / 2111 |
 | `S2A_MSIL2A_20180529T115401_N9999_R023_T29UNB` | Irland | 29.05.2018 | 3.899 | 1751 / 954 / 1194 |
 
-Nach einer Änderung von `TILE` die Normalisierungswerte neu berechnen und `data/norm_stats.json` committen:
-`python -m scripts.compute_norm_stats` (das Dataset warnt, wenn die Datei nicht zu `TILE` passt).
+Die Tabelle zählt alle Patches. Standardmäßig (`subset='clean'`) lässt das Dataset Patches mit Wolken, Schatten oder Schnee weg,
+wie von BigEarthNet empfohlen: dann train / validation / test = 6845 / 3803 / 4322.
+
+**Normalisierungswerte** liegen pro Datenkonstellation (Kacheln + subset) in `data/norm_stats/`, z. B.
+`T29SNB-20171201+T29UNB-20180529+T33UUP-20170613_clean.json` (Kachel + Aufnahmedatum). Das Dataset wählt die passende Datei automatisch und bricht mit einer Meldung ab,
+wenn sie fehlt. Für eine neue Konstellation einmal berechnen und die Datei committen:
+`python -m scripts.compute_norm_stats --subset clean`
 
 ### Optional: Archive selbst herunterladen und entpacken
 

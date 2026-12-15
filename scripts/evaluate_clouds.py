@@ -52,11 +52,16 @@ def evaluate_run(run_dir):
     model.load_state_dict(torch.load(os.path.join(run_dir, 'model.pth'), map_location=DEVICE))
     model.eval()
 
+    tiles = cfg.get('tiles')            # dieselben Kacheln wie im Training (None = Standard)
+    # Normalisierung wie im Training: Läufe ohne 'subset' in der config.json stammen aus der Zeit vor dem
+    # Wolkenfilter und wurden auf allen Patches trainiert -> 'all'
+    norm_subset = cfg.get('subset', 'all')
     rows = []
-    for c in COVERAGES:
-        ds = BigEarthNetDataset(split=SPLIT, modalities=mods, cloud_coverage=c)
+    for c in COVERAGES:             # synthetische Wolken auf wolkenfreien Patches
+        ds = BigEarthNetDataset(split=SPLIT, modalities=mods, cloud_coverage=c, tiles=tiles,
+                                subset='clean', norm_subset=norm_subset)
         rows.append({'kind': 'synthetic', 'coverage': c, **evaluate(model, ds)})
-    ds = BigEarthNetDataset(split=SPLIT, modalities=mods, subset='cloudy')
+    ds = BigEarthNetDataset(split=SPLIT, modalities=mods, subset='cloudy', tiles=tiles, norm_subset=norm_subset)
     if len(ds) > 0:
         rows.append({'kind': 'real', 'coverage': None, **evaluate(model, ds)})
 

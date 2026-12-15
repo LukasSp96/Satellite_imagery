@@ -5,6 +5,7 @@
       "S2A_MSIL2A_20171201T112431_N9999_R037_T29SNB",
       "S2A_MSIL2A_20180529T115401_N9999_R023_T29UNB"
     ],
+    "subset": "all",
     "split": "train",
     "n_patches": 7038,
     "n_pixels_per_channel": 101347200
