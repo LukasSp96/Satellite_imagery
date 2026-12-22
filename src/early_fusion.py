@@ -119,7 +119,7 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
     }).to(DEVICE)
 
     best_model_wts = copy.deepcopy(model.state_dict())
-    best_score = 0.0
+    best_score = -1.0
 
     # Eine Zeile pro Epoche und Phase -> wird in run_experiment() als history.csv gespeichert
     history = []
