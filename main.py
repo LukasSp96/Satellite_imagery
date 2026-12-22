@@ -68,7 +68,7 @@ EXPERIMENTS = {
 }
 
 # <<< HIER auswählen, welches Experiment jetzt trainiert wird >>>
-EXPERIMENT = 'DEBUG_overfit'
+EXPERIMENT = 'EF_T3_E15_aug'
 
 ALLOW_CPU = False       # True = auch ohne GPU trainieren (sehr langsam)
 

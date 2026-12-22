@@ -86,6 +86,9 @@ if __name__ == '__main__':
             df = evaluate_run(run_dir)
             df['modalities'] = group_label(cfg)
             df['experiment'], df['run'] = exp, run
+            frames.append(df)
+            print(f'fertig: {exp}/{run}')
+
 
     df = pd.concat(frames, ignore_index=True)
     df['group'] = df['experiment'] + ' · ' + df['modalities'] if len(experiments) > 1 else df['modalities']
