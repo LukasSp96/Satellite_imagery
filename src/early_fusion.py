@@ -1,7 +1,6 @@
 # Satellite Imagery
-
-# Netz für die Early Fusion Variante:
-# alle Bänder (S2 + S1) werden als Kanäle gestapelt und gemeinsam in EIN ResNet18 gegeben.
+#
+# Training für alle Fusionsarten (early / concat / gated, siehe src/models.py).
 #
 # Aufruf vom Projektordner aus:
 #   Einzelner Lauf:    python -m src.early_fusion    (nutzt DEFAULT_CONFIG)
@@ -9,8 +8,8 @@
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader, Subset
-from torchvision import models
 from torchmetrics import MetricCollection
 from torchmetrics.classification import MultilabelAveragePrecision, MultilabelF1Score
 
@@ -47,6 +46,15 @@ DEFAULT_CONFIG = {
     'cloud_aug_max': 0.0,           # zufällige synthetische Wolken bis zu diesem Anteil (0..1), 0 = aus  -> Name cld<p>
     'cloud_aug_prob': 0.5,          # Anteil der Trainingsbilder, die überhaupt Wolken bekommen
     'modality_dropout': 0.0,        # Wahrscheinlichkeit, S2 komplett auszublenden (nur S2+S1), 0 = aus -> Name md<p>
+    # NEU: gegen Overfitting (alles 0/False = wie bisher)
+    'augment': False,               # zufällige Flips/90°-Rotationen im Training -> Name aug
+    'weight_decay': 0.0,            # AdamW-Regularisierung, z. B. 0.05
+    'dropout': 0.0,                 # Dropout vor dem Klassifikator, z. B. 0.3
+    'label_smoothing': 0.0,         # z. B. 0.1: Ziele 0.05/0.95 statt 0/1
+    # NEU: Klassen-Ungleichgewicht (Standard = normales BCEWithLogitsLoss)
+    'pos_weight': None,             # None | 'sqrt' | 'linear': seltene Klassen stärker gewichten
+    'pos_weight_max': 10.0,         # Obergrenze der Gewichte
+    'focal_gamma': 0.0,             # Focal Loss, z. B. 2.0 (0.0 = aus)
     'lr': 0.0001,
     'scheduler': 'cosine',          # 'cosine' (fällt über alle Epochen auf ~0) | 'step' (alle 7 Epochen x0,1)
     'batch_size': 32,
@@ -63,6 +71,39 @@ DEFAULT_CONFIG = {
 NUM_CLASSES = 19
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 NUM_WORKERS = 4
+if DEVICE.type == 'cuda':
+    torch.backends.cudnn.benchmark = True       # NEU: schnellere Faltungen bei fester Bildgröße (120x120)
+
+
+class MultiLabelLoss(nn.Module):
+    """NEU: BCE mit optional pos_weight, Focal Loss und Label Smoothing.
+    Mit pos_weight=None, gamma=0, smoothing=0 identisch zu nn.BCEWithLogitsLoss()."""
+
+    def __init__(self, pos_weight=None, gamma=0.0, smoothing=0.0):
+        super().__init__()
+        self.register_buffer('pos_weight', pos_weight)     # wandert mit .to(DEVICE) auf die GPU
+        self.gamma, self.smoothing = gamma, smoothing
+
+    def forward(self, logits, targets):
+        if self.smoothing > 0:
+            targets = targets * (1 - self.smoothing) + 0.5 * self.smoothing
+        loss = F.binary_cross_entropy_with_logits(logits, targets, pos_weight=self.pos_weight, reduction='none')
+        if self.gamma > 0:
+            p = torch.sigmoid(logits)
+            p_t = p * targets + (1 - p) * (1 - targets)       # Wahrscheinlichkeit für die richtige Antwort
+            loss = (1 - p_t) ** self.gamma * loss             # sichere Treffer zählen weniger
+        return loss.mean()
+
+
+def compute_pos_weight(counts, n_samples, mode, max_weight):
+    """NEU: Gewicht pro Klasse = negative / positive Beispiele, optional Wurzel, gedeckelt.
+    Klassen ohne Train-Beispiele bekommen 1 (sonst Division durch 0)."""
+    w = (n_samples - counts) / counts.clamp(min=1)
+    if mode == 'sqrt':
+        w = w.sqrt()
+    w = w.clamp(min=1.0, max=max_weight)
+    w[counts == 0] = 1.0
+    return w
 
 
 def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_sizes, num_epochs, selection_metric):
@@ -102,14 +143,14 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
 
             # Iterate over data.
             for inputs, labels in dataloaders[phase]:
-                inputs = inputs.to(DEVICE)
-                labels = labels.to(DEVICE)
+                inputs = inputs.to(DEVICE, non_blocking=True)      # NEU: non_blocking (mit pin_memory schneller)
+                labels = labels.to(DEVICE, non_blocking=True)
 
                 # forward pass
                 # track history only if in train
                 with torch.set_grad_enabled(phase == 'train'):
                     outputs = model(inputs)                   # Logits [B, 19]
-                    loss = criterion(outputs, labels)         # BCEWithLogitsLoss enthält das Sigmoid selbst
+                    loss = criterion(outputs, labels)         # enthält das Sigmoid selbst
 
                     # backward + optimize only if in training phase
                     if phase == 'train':
@@ -164,9 +205,8 @@ def train_model(model, criterion, optimizer, scheduler, dataloaders, dataset_siz
 
 
 def check_config(config):
-    """Bricht ab, wenn die Config Einträge enthält, die es in DEFAULT_CONFIG nicht gibt.
-    Sonst würde ein Tippfehler (z. B. 'cloud_max' statt 'cloud_aug_max') nur in config.json landen,
-    aber nie wirken -> der Lauf wäre unbemerkt eine normale Baseline."""
+    """Bricht ab, wenn die Config Einträge enthält, die es in DEFAULT_CONFIG nicht gibt,
+    oder wenn Werte nicht zusammenpassen. Sonst würde ein Tippfehler nur in config.json landen, aber nie wirken."""
     unknown = set(config) - set(DEFAULT_CONFIG)
     if unknown:
         raise ValueError(f'Unbekannte Config-Einträge: {sorted(unknown)}. Erlaubt sind: {sorted(DEFAULT_CONFIG)}')
@@ -176,11 +216,17 @@ def check_config(config):
         warnings.warn('modality_dropout wirkt nur bei modalities=(s2, s1) und wird hier ignoriert')
     if config['cloud_aug_max'] > 0 and 's2' not in config['modalities']:
         warnings.warn('cloud_aug_max wirkt nur mit S2 und wird hier ignoriert')
+    # NEU
+    if config['fusion'] not in ('early', 'concat', 'gated'):
+        raise ValueError(f"fusion muss 'early', 'concat' oder 'gated' sein, nicht {config['fusion']!r}")
+    if config['fusion'] != 'early' and set(config['modalities']) != {'s2', 's1'}:
+        raise ValueError(f"fusion={config['fusion']!r} braucht modalities=(s2, s1), nicht {config['modalities']}")
+    if config['pos_weight'] not in (None, 'sqrt', 'linear'):
+        raise ValueError(f"pos_weight muss None, 'sqrt' oder 'linear' sein, nicht {config['pos_weight']!r}")
 
 
 def check_experiment_name(config):
-    """Warnt, wenn T<n> / E<n> / cld<p> / md<p> im Experimentnamen nicht zur Config passen
-    oder Wolken-Training / Modality Dropout aktiv sind, ohne im Namen zu stehen."""
+    """Warnt, wenn T<n> / E<n> / cld<p> / md<p> / aug im Experimentnamen nicht zur Config passen."""
     parts = config['experiment'].split('_')
     expected = {
         'T': 1 if isinstance(config['tiles'], str) else len(set(config['tiles'])),   # Anzahl Kacheln
@@ -195,6 +241,11 @@ def check_experiment_name(config):
                 warnings.warn(f"Experiment '{config['experiment']}': {p} passt nicht zu {prefix}{value}")
         if prefix in ('cld', 'md') and value > 0 and not in_name:
             warnings.warn(f"Experiment '{config['experiment']}': {prefix}{value} ist aktiv, fehlt aber im Namen")
+    # NEU
+    if 'aug' in parts and not config['augment']:
+        warnings.warn(f"Experiment '{config['experiment']}': 'aug' im Namen, aber augment=False")
+    if config['augment'] and 'aug' not in parts:
+        warnings.warn(f"Experiment '{config['experiment']}': augment ist aktiv, 'aug' fehlt aber im Namen")
 
 
 def make_run_name(config, name_params=()):
@@ -239,11 +290,12 @@ def run_experiment(config, name_params=()):
     #########################################################################
 
     sets = ['train', 'validation']
-    # Wolken und Modality Dropout nur im Training: Validation misst immer auf denselben, unveränderten Bildern
+    # Wolken, Modality Dropout und Augmentation nur im Training: Validation misst immer auf denselben Bildern
     train_augment = {
         'cloud_aug_max': config['cloud_aug_max'],
         'cloud_aug_prob': config['cloud_aug_prob'],
         'modality_dropout': config['modality_dropout'],
+        'augment': config['augment'],                       # NEU
     }
     image_datasets = {
         x: BigEarthNetDataset(split=x, modalities=modalities, tiles=config['tiles'], subset=config['subset'],
@@ -252,24 +304,38 @@ def run_experiment(config, name_params=()):
     }
     in_channels = len(image_datasets['train'].band_names)   # 12, 10 oder 2, je nach modalities
 
+    # NEU: Klassen-Häufigkeiten im Train-Split -> optionale Gewichte für die Loss
+    pos_weight = None
+    if config['pos_weight']:
+        counts = image_datasets['train'].label_counts()
+        pos_weight = compute_pos_weight(counts, len(image_datasets['train']),
+                                        config['pos_weight'], config['pos_weight_max'])
+        print('pos_weight:', ', '.join(f'{c[:12]}={w:.1f}' for c, w in
+                                       zip(BigEarthNetDataset.CLASSES, pos_weight.tolist())))
+
     if config['overfit_test']:
         image_datasets['train'] = Subset(image_datasets['train'], range(64))
 
     dataloaders = {
         x: DataLoader(image_datasets[x], batch_size=config['batch_size'], shuffle=(x == 'train'),
-                      num_workers=NUM_WORKERS, persistent_workers=True) for x in sets
+                      num_workers=NUM_WORKERS, persistent_workers=True,
+                      pin_memory=(DEVICE.type == 'cuda'))          # NEU: schnelleres Kopieren zur GPU
+        for x in sets
     }
     dataset_sizes = {x: len(image_datasets[x]) for x in sets}
     print(f'=== {run_name}: {in_channels} Kanäle, Train {dataset_sizes["train"]}, Val {dataset_sizes["validation"]} ===')
+    print(f'Gerät: {torch.cuda.get_device_name(0) if DEVICE.type == "cuda" else "CPU (sehr langsam!)"}')   # NEU
 
     #########################################################################
     ###                      Model, Loss, Optimizer                       ###
     #########################################################################
 
-    model = build_model(modalities, config['fusion'], config['init_conv1']).to(DEVICE)
+    model = build_model(modalities, config['fusion'], config['init_conv1'], config['dropout']).to(DEVICE)
 
-    criterion = nn.BCEWithLogitsLoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=config['lr'])
+    # NEU: mit Standardwerten identisch zu nn.BCEWithLogitsLoss()
+    criterion = MultiLabelLoss(pos_weight, config['focal_gamma'], config['label_smoothing']).to(DEVICE)
+    # NEU: AdamW mit weight_decay=0.0 rechnet genau wie Adam -> alte Läufe bleiben vergleichbar
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config['lr'], weight_decay=config['weight_decay'])
 
     # scheduler
     if config['scheduler'] == 'cosine':   # Lernrate fällt sanft (Kosinus) auf ~0, passt sich an 'epochs' an

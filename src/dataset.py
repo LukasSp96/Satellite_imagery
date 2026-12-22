@@ -56,7 +56,7 @@ class BigEarthNetDataset(Dataset):
 
     def __init__(self, split='train', modalities=('s2', 's1'), normalize=True,
                  subset='clean', cloud_coverage=0.0, cloud_aug_max=0.0, cloud_aug_prob=0.5,
-                 modality_dropout=0.0, tiles=None, norm_subset=None):
+                 modality_dropout=0.0, tiles=None, norm_subset=None, augment=False):
         """tiles:            Kacheln, volle Namen oder Kurzform ('T33UUP'); None = TILE (Standard)
         subset:           'clean' (ohne Wolken/Schnee), 'cloudy' (echte Wolken), 'all'
         norm_subset:      mit den Normalisierungswerten welches subsets normalisieren? None = wie subset.
@@ -70,6 +70,7 @@ class BigEarthNetDataset(Dataset):
         self.cloud_aug_max = cloud_aug_max            # NEU
         self.cloud_aug_prob = cloud_aug_prob          # NEU
         self.modality_dropout = modality_dropout      # NEU
+        self.augment = augment                        # TRAINING: zufällige Flips und 90°-Rotationen
         self.class_to_idx = {name: i for i, name in enumerate(self.CLASSES)}
 
         self.band_names = []
@@ -170,6 +171,14 @@ class BigEarthNetDataset(Dataset):
                 and torch.rand(1).item() < self.modality_dropout):
             x[:10] = 0
 
+        # Augmentation: Spiegeln/Drehen ändert die Landbedeckung nicht -> Label bleibt gleich
+        if self.augment:
+            if torch.rand(1).item() < 0.5:
+                x = x.flip(-1)
+            if torch.rand(1).item() < 0.5:
+                x = x.flip(-2)
+            x = torch.rot90(x, int(torch.randint(0, 4, (1,))), dims=(-2, -1)).contiguous()
+
         ##### Labels
         y = torch.zeros(len(self.CLASSES), dtype=torch.float32)
         for name in row['labels']:
@@ -181,6 +190,13 @@ class BigEarthNetDataset(Dataset):
         # len(Dataset) -- Anzahl Patches in der Liste
         return self.n_samples
 
+    def label_counts(self):
+        """Anzahl Patches pro Klasse (aus den Metadaten, ohne Bilder zu laden) -> Tensor [19]"""
+        counts = torch.zeros(len(self.CLASSES))
+        for labels in self.data_metadata['labels']:
+            for name in labels:
+                counts[self.class_to_idx[name]] += 1
+        return counts
 
     @classmethod
     def resolve_tiles(cls, tiles):

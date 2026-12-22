@@ -16,7 +16,7 @@ from src.dataset import BigEarthNetDataset
 from src.models import build_model
 from src.early_fusion import DEVICE, NUM_WORKERS
 from src.paths import RUNS_DIR
-from src.plotting import FIGURES_DIR, PALETTE, modality_label, list_experiments, set_titles
+from src.plotting import FIGURES_DIR, PALETTE, modality_label, group_label, list_experiments, set_titles
 
 SPLIT = 'validation'        # während der Entwicklung; 'test' NUR für die finalen Ergebnisse
 COVERAGES = [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -80,12 +80,12 @@ if __name__ == '__main__':
             run_dir = os.path.join(exp_dir, run)
             if not os.path.isfile(os.path.join(run_dir, 'model.pth')):
                 continue
-            if json.load(open(os.path.join(run_dir, 'config.json'), encoding='utf-8')).get('overfit_test'):
+            cfg = json.load(open(os.path.join(run_dir, 'config.json'), encoding='utf-8'))
+            if cfg.get('overfit_test'):
                 continue
             df = evaluate_run(run_dir)
+            df['modalities'] = group_label(cfg)
             df['experiment'], df['run'] = exp, run
-            frames.append(df)
-            print(f'fertig: {exp}/{run}')
 
     df = pd.concat(frames, ignore_index=True)
     df['group'] = df['experiment'] + ' · ' + df['modalities'] if len(experiments) > 1 else df['modalities']

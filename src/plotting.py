@@ -59,6 +59,11 @@ def modality_label(modalities):
     """['s2', 's1'] -> 'S2+S1'"""
     return '+'.join(m.upper() for m in modalities)
 
+def group_label(config):
+    """Gruppe = Modalität, bei Dual-Encoder plus Fusionsart: 'S2+S1', 'S2+S1 (gated)'"""
+    label = modality_label(config['modalities'])
+    fusion = config.get('fusion', 'early')
+    return label if fusion == 'early' else f'{label} ({fusion})'
 
 def sort_groups(groups):
     """Bekannte Modalitäten in fester Reihenfolge (S2+S1, S2, S1), alles andere sortiert dahinter."""
@@ -119,7 +124,7 @@ class RunResults:
                 for key, value in config.items():
                     df[key] = ','.join(map(str, value)) if isinstance(value, list) else value
                 df['experiment'] = experiment       # maßgeblich ist der Ordner (ältere Läufe haben den Eintrag nicht)
-                df['group'] = modality_label(config['modalities'])
+                df['group'] = group_label(config)
                 frames.append(df)
 
         if not frames:
